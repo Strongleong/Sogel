@@ -298,7 +298,7 @@ void update_mouse_brush(Object *obj, uint64_t delta_ms) {
   MouseBrush *this = (MouseBrush *)obj;
   (void)delta_ms;
 
-  if (!sogel_is_mouse_down(SOGEL_MOUSE_LEFT)) {
+  if (!sogel_is_mouse_down(SOGEL_MOUSE_ANY)) {
     return;
   }
 
