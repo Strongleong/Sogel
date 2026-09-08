@@ -325,8 +325,14 @@ static uint16_t sogel_height         = 24;
 static uint32_t sogel_fps            = 60;
 static uint64_t sogel_frame_delay_us = 16667;
 
-static char  *sogel_buffer      = NULL;
-static size_t sogel_buffer_size = 0;
+typedef struct SogelCell {
+  char    ch;
+  uint8_t fg;
+  uint8_t bg;
+} SogelCell;
+
+static SogelCell *sogel_buffer      = NULL;
+static size_t     sogel_buffer_size = 0;
 
 static Object *sogel_objects[SOGEL_MAX_OBJECTS];
 static size_t  sogel_objects_count = 0;
@@ -447,16 +453,14 @@ static bool sogel_push_event(const SogelEvent *event) {
 }
 
 static void sogel_resize_buffer(uint16_t width, uint16_t height) {
-  size_t new_size   = (size_t)width * height + 1;
-  char  *new_buffer = realloc(sogel_buffer, new_size);
+  size_t     new_size   = (size_t)width * height;
+  SogelCell *new_buffer = realloc(sogel_buffer, new_size * sizeof(*new_buffer));
 
   SOGEL_ASSERT(new_buffer != NULL, "Failed to allocate framebuffer");
 
   sogel_buffer      = new_buffer;
   sogel_buffer_size = new_size;
-
-  memset(sogel_buffer, ' ', new_size - 1);
-  sogel_buffer[new_size - 1] = '\0';
+  sogel_clear();
 }
 
 static void sogel_update_terminal_size(void) {
@@ -712,14 +716,18 @@ SOGEL_DEF void sogel_clear_term(void) {
 }
 
 SOGEL_DEF void sogel_clear(void) {
-  memset(sogel_buffer, ' ', (size_t)sogel_width * sogel_height);
-  sogel_buffer[sogel_width * sogel_height] = '\0';
+  for (size_t i = 0; i < (size_t)sogel_width * sogel_height; i++) {
+    sogel_buffer[i].ch = ' ';
+    sogel_buffer[i].fg = 0;
+    sogel_buffer[i].bg = 0;
+  }
+
   SOGEL_LOG_TRACE("Buffer cleared (%ux%u)", sogel_width, sogel_height);
 }
 
 SOGEL_DEF char *sogel_at(uint16_t x, uint16_t y) {
   SOGEL_ASSERT(x < sogel_width && y < sogel_height, "Coordinates out of bounds");
-  return sogel_buffer + (y * sogel_width + x);
+  return &sogel_buffer[y * sogel_width + x].ch;
 }
 
 SOGEL_DEF void sogel_add_object(Object *obj) {
