@@ -201,6 +201,17 @@ typedef struct Object Object;
 typedef void(ObjectUpdateFn)(Object *obj, uint64_t delta_ms);
 typedef void(ObjectDrawFn)(Object *obj, uint64_t delta_ms);
 
+// ARGB
+typedef union SogelColor {
+  uint32_t value;
+  struct {
+    uint8_t b;
+    uint8_t g;
+    uint8_t r;
+    uint8_t a;
+  };
+} SogelColor;
+
 struct Object {
   uint16_t        x;
   uint16_t        y;
@@ -260,42 +271,48 @@ typedef struct SogelEvent {
 } SogelEvent;
 
 // Lifecycle
-SOGEL_DEF void     sogel_init(uint16_t width, uint16_t height, uint32_t fps);
-SOGEL_DEF void     sogel_deinit(void);
+SOGEL_DEF void       sogel_init(uint16_t width, uint16_t height, uint32_t fps);
+SOGEL_DEF void       sogel_deinit(void);
 // Configuration
-SOGEL_DEF void     sogel_set_fps(uint32_t fps);
-SOGEL_DEF uint32_t sogel_get_fps(void);
-SOGEL_DEF uint64_t sogel_get_frame_delay_us(void);
-SOGEL_DEF uint64_t sogel_get_frame_delta_ms(void);
-SOGEL_DEF void     sogel_set_size(uint16_t width, uint16_t height);
-SOGEL_DEF uint16_t sogel_get_width(void);
-SOGEL_DEF uint16_t sogel_get_height(void);
+SOGEL_DEF void       sogel_set_fps(uint32_t fps);
+SOGEL_DEF uint32_t   sogel_get_fps(void);
+SOGEL_DEF uint64_t   sogel_get_frame_delay_us(void);
+SOGEL_DEF uint64_t   sogel_get_frame_delta_ms(void);
+SOGEL_DEF void       sogel_set_size(uint16_t width, uint16_t height);
+SOGEL_DEF uint16_t   sogel_get_width(void);
+SOGEL_DEF uint16_t   sogel_get_height(void);
 // Terminal specific
-SOGEL_DEF void     sogel_hide_cursor(void);
-SOGEL_DEF void     sogel_show_cursor(void);
-SOGEL_DEF void     sogel_clear(void);
+SOGEL_DEF void       sogel_hide_cursor(void);
+SOGEL_DEF void       sogel_show_cursor(void);
+SOGEL_DEF void       sogel_clear(void);
+SOGEL_DEF void       sogel_set_color();
 // Drawing buffer
-SOGEL_DEF void     sogel_clear_term(void);
-SOGEL_DEF char    *sogel_at(uint16_t x, uint16_t y);
+SOGEL_DEF void       sogel_clear_term(void);
+SOGEL_DEF char      *sogel_at(uint16_t x, uint16_t y);
 // Object management
-SOGEL_DEF void     sogel_add_object(Object *obj);
+SOGEL_DEF void       sogel_add_object(Object *obj);
 // Game loop
-SOGEL_DEF void     sogel_update(void);
-SOGEL_DEF void     sogel_draw(void);
-SOGEL_DEF uint64_t sogel_get_time_ms(void);
-SOGEL_DEF void     sogel_sleep_us(uint64_t microseconds);
-SOGEL_DEF void     sogel_render(void);
-SOGEL_DEF bool     sogel_timer_elapsed(SogelTimer *t);
+SOGEL_DEF void       sogel_update(void);
+SOGEL_DEF void       sogel_draw(void);
+SOGEL_DEF uint64_t   sogel_get_time_ms(void);
+SOGEL_DEF void       sogel_sleep_us(uint64_t microseconds);
+SOGEL_DEF void       sogel_render(void);
+SOGEL_DEF bool       sogel_timer_elapsed(SogelTimer *t);
 // Event system
-SOGEL_DEF void     sogel_poll_events(void);
-SOGEL_DEF bool     sogel_next_event(SogelEvent *event);
-SOGEL_DEF bool     sogel_push_user_event(uint32_t code, void *data1, void *data2);
-SOGEL_DEF bool     sogel_is_key_down(uint16_t key);
-SOGEL_DEF bool     sogel_is_key_pressed(uint16_t key);
-SOGEL_DEF bool     sogel_is_key_released(uint16_t key);
-SOGEL_DEF int16_t  sogel_get_mouse_x(void);
-SOGEL_DEF int16_t  sogel_get_mouse_y(void);
-SOGEL_DEF bool     sogel_is_mouse_down(uint8_t button);
+SOGEL_DEF void       sogel_poll_events(void);
+SOGEL_DEF bool       sogel_next_event(SogelEvent *event);
+SOGEL_DEF bool       sogel_push_user_event(uint32_t code, void *data1, void *data2);
+SOGEL_DEF bool       sogel_is_key_down(uint16_t key);
+SOGEL_DEF bool       sogel_is_key_pressed(uint16_t key);
+SOGEL_DEF bool       sogel_is_key_released(uint16_t key);
+SOGEL_DEF int16_t    sogel_get_mouse_x(void);
+SOGEL_DEF int16_t    sogel_get_mouse_y(void);
+SOGEL_DEF bool       sogel_is_mouse_down(uint8_t button);
+SOGEL_DEF bool       sogel_is_mouse_down_any(uint8_t mask);
+SOGEL_DEF bool       sogel_is_mouse_down_all(uint8_t mask);
+// Colors
+// NOTE: ARGB format (0xAARRGGBB). If just (0xRRGGBB) will be passed alpha wile be 0
+SOGEL_DEF SogelColor sogel_color(uint32_t color);
 
 #ifdef SOGEL_IMPLEMENTATION
 
@@ -942,6 +959,10 @@ SOGEL_DEF bool sogel_is_mouse_down_any(uint8_t mask) {
 
 SOGEL_DEF bool sogel_is_mouse_down_all(uint8_t mask) {
   return (sogel_mouse_buttons & mask) == mask;
+}
+
+SOGEL_DEF SogelColor sogel_color(uint32_t color) {
+  return (SogelColor)color;
 }
 
 #endif  // SOGEL_IMPLEMENTATION
