@@ -166,12 +166,12 @@
 #ifndef SOGEL_LOG
 #ifdef LOGCIE
 #ifdef LOGCIE_VA_LOGS
-#define SOGEL_LOG(level, ...) LOGCIE_##level##_VA(__VA_ARGS__)
+#define SOGEL_LOG(level, msg, ...) LOGCIE_LOG_MOD_VA("SOGEL", level, msg, __VA_ARGS__)
 #else
-#define SOGEL_LOG(level, ...) LOGCIE_LOG_MOD("SOGEL", level, __VA_ARGS__)
+#define SOGEL_LOG(level, ...)      LOGCIE_LOG_MOD("SOGEL", level, __VA_ARGS__)
 #endif
 #else
-#define SOGEL_LOG(level, ...) ((void)0)
+#define SOGEL_LOG(level, ...) (void*)0
 #endif
 #endif
 
@@ -331,10 +331,6 @@ SOGEL_DEF SogelColor sogel_color(uint32_t color);
 typedef struct termios TermState;
 #else
 #error Your platfor is not supported yet
-#endif
-
-#ifdef LOGCIE
-static const char *logcie_module = "sogel";
 #endif
 
 static uint16_t sogel_width          = 80;
