@@ -1,5 +1,5 @@
 /*
- * Logcie v3.2.0 - Logging Library (Single Header)
+ * Logcie v3.3.1 - Logging Library (Single Header)
  *
  * Description:
  *   Logcie is a lightweight, modular, single-header logging library written in C.
@@ -35,6 +35,7 @@
  *   LOGCIE_MAX_SINKS               Maximum capacity of logcie sinks array (default: 16)
  *   LOGCIE_AUTOFLUSH_LEVEL         Level at and above which a log flushes its sink (default: LOGCIE_LEVEL_ERROR)
  *   LOGCIE_AUTOFLUSH_DISABLE       Define it to switch autoflushing off entirely (default: not defined)
+ *   LOGCIE_GROUP_MAX_DEPTH         Maximum amount of nested padding groups
  *   LOGCIE_LINE_BUFFER_SIZE        Bytes of stack buffer a line is formatted into (default: 1024)
  *   LOGCIE_MAX_LINE                Old name for LOGCIE_LINE_BUFFER_SIZE
  *   LOGCIE_MALLOC / LOGCIE_FREE    Allocator for lines longer than LOGCIE_LINE_BUFFER_SIZE
@@ -129,7 +130,9 @@
  *                                   `$t` - Time (HH:MM:SS)
  *                                   `$N` - Nanoseconds
  *                                   `$z` - Timezone offset
- *                                   `$<n - Pads the previous token out to n columns
+ *                                   `$<n - Pads the previous token or group up to n columns
+ *                                   `$(` - Start of a group for padding
+ *                                   `$)` - End of a group for padding
  *                                   `$$` - Literal dollar sign
  *
  *   Also by default, Logcie already has a Sink installed with the printf writer and formatter,
@@ -373,8 +376,8 @@
 
 // Versioning macros
 #define LOGCIE_VERSION_MAJOR         3
-#define LOGCIE_VERSION_MINOR         2
-#define LOGCIE_VERSION_RELEASE       0
+#define LOGCIE_VERSION_MINOR         3
+#define LOGCIE_VERSION_RELEASE       1
 #define LOGCIE_VERSION_NUMBER        (LOGCIE_VERSION_MAJOR * 100 * 100 + LOGCIE_VERSION_MINOR * 100 + LOGCIE_VERSION_RELEASE)
 #define LOGCIE_VERSION_FULL          LOGCIE_VERSION_MAJOR.LOGCIE_VERSION_MINOR.LOGCIE_VERSION_RELEASE
 #define LOGCIE_QUOTE(str)            #str
@@ -464,6 +467,18 @@ typedef enum Logcie_LogLevel {
  */
 #ifndef LOGCIE_MODULE_SEPARATOR
 #define LOGCIE_MODULE_SEPARATOR '.'
+#endif
+
+/**
+ * @brief Maximum depth of nested padding groups
+ *
+ * Groups exceeding this limit are not tracked as separate groups.
+ * Their delimiters are consumed, their contents are rendered normally,
+ * and their contents still contribute to the width of enclosing tracked groups.
+ * Padding inside an untracked group falls back to the normal token-level behavior.
+ */
+#ifndef LOGCIE_GROUP_MAX_DEPTH
+#define LOGCIE_GROUP_MAX_DEPTH 16
 #endif
 
 /**
@@ -724,9 +739,13 @@ struct Logcie_Log {
 // short-circuit the way C does, so a compiler without __has_attribute -- MSVC
 // -- still has to make sense of the tokens on the right of the &&, and warns
 // about them.
-#ifdef __has_attribute
+#ifdef __MINGW_PRINTF_FORMAT
+#define LOGCIE_INTERNAL_PRINTF_TYPE_CHECK(a, b) __attribute__((__format__(__MINGW_PRINTF_FORMAT, a, b)))
+#elif defined(__has_attribute)
 #if __has_attribute(__format__)
 #define LOGCIE_INTERNAL_PRINTF_TYPE_CHECK(a, b) __attribute__((__format__(__printf__, a, b)))
+#else
+#define LOGCIE_INTERNAL_PRINTF_TYPE_CHECK(a, b)
 #endif
 #else
 #define LOGCIE_INTERNAL_PRINTF_TYPE_CHECK(a, b)
@@ -933,7 +952,9 @@ LOGCIE_DEF void logcie_flush(void);
  * `$t` - Time (HH:MM:SS)
  * `$N` - Nanoseconds
  * `$z` - Timezone offset
- * `$<n - Pads the previous token out to n columns
+ * `$<n - Pads the previous token or group up to n columns
+ * `$(` - Start of a group for padding
+ * `$)` - End of a group for padding
  * `$$` - Literal dollar sign
  *
  * @param writer     Pointer to writer (see Logcie_Writer)
@@ -1050,30 +1071,58 @@ typedef uint8_t(Logcie_FilterCustomPredicateFn)(Logcie_Log *log);
 #ifdef __cplusplus
 #define logcie_filter_and(a, b)                                      \
   Logcie_Filter {                                                    \
-    .filter = [](const void *data, Logcie_Log *log) -> uint8_t {     \
+    [](const void *data, Logcie_Log *log) -> uint8_t {               \
       (void)data;                                                    \
       return (a).filter((a).data, log) && (b).filter((b).data, log); \
     },                                                               \
-    .data = NULL,                                                    \
+      nullptr                                                        \
   }
 
 #define logcie_filter_or(a, b)                                       \
   Logcie_Filter {                                                    \
-    .filter = [](const void *data, Logcie_Log *log) -> uint8_t {     \
+    [](const void *data, Logcie_Log *log) -> uint8_t {               \
       (void)data;                                                    \
       return (a).filter((a).data, log) || (b).filter((b).data, log); \
     },                                                               \
-    .data = NULL,                                                    \
+      nullptr,                                                       \
   }
-#define logcie_filter_not(f)                                     \
-  Logcie_Filter {                                                \
-    .filter = [](const void *data, Logcie_Log *log) -> uint8_t { \
-      (void)data;                                                \
-      return (uint8_t)!(f).filter((f).data, log);                \
-    },                                                           \
-    .data = NULL,                                                \
+
+#define logcie_filter_not(f)                           \
+  Logcie_Filter {                                      \
+    [](const void *data, Logcie_Log *log) -> uint8_t { \
+      (void)data;                                      \
+      return (uint8_t)!(f).filter((f).data, log);      \
+    },                                                 \
+      nullptr                                          \
   }
+
+#define logcie_filter_level_min(level)                                                        \
+  Logcie_Filter {                                                                             \
+    logcie_filter_level_min_fn, reinterpret_cast<const void *>(static_cast<uintptr_t>(level)) \
+  }
+
+#define logcie_filter_level_max(level)                                                        \
+  Logcie_Filter {                                                                             \
+    logcie_filter_level_max_fn, reinterpret_cast<const void *>(static_cast<uintptr_t>(level)) \
+  }
+
+#define logcie_filter_module_eq(module)  \
+  Logcie_Filter {                        \
+    logcie_filter_module_eq_fn, (module) \
+  }
+
+#define logcie_filter_module_prefix_eq(prefix)  \
+  Logcie_Filter {                               \
+    logcie_filter_module_prefix_eq_fn, (prefix) \
+  }
+
+#define logcie_filter_message_contains(substr)  \
+  Logcie_Filter {                               \
+    logcie_filter_message_contains_fn, (substr) \
+  }
+
 #else  // __cplusplus
+
 #define logcie_filter_and(a, b)                         \
   ((Logcie_Filter){                                     \
     .filter = logcie_filter_and_fn,                     \
@@ -1091,7 +1140,6 @@ typedef uint8_t(Logcie_FilterCustomPredicateFn)(Logcie_Log *log);
     .filter = logcie_filter_not_fn, \
     .data   = &(f)                  \
   })
-#endif  // __cplusplus
 
 #define logcie_filter_level_min(level)    \
   ((Logcie_Filter){                       \
@@ -1122,6 +1170,7 @@ typedef uint8_t(Logcie_FilterCustomPredicateFn)(Logcie_Log *log);
     .filter = logcie_filter_message_contains_fn, \
     .data   = (substr)                           \
   })
+#endif  // __cplusplus
 
 /**
  * @brief Allows customization of log level colors. Must be array of size Count_LOGCIE_LEVEL.
@@ -1274,7 +1323,7 @@ static inline unsigned long long logcie_current_thread_id(void) {
 static void logcie_localtime(const time_t *t, struct tm *out) {
   memset(out, 0, sizeof(*out));
 
-#if defined(_MSC_VER)
+#if defined(_WIN32)
   localtime_s(out, t);
 #elif defined(_POSIX_C_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
   localtime_r(t, out);
@@ -1290,7 +1339,7 @@ static void logcie_localtime(const time_t *t, struct tm *out) {
 static void logcie_gmtime(const time_t *t, struct tm *out) {
   memset(out, 0, sizeof(*out));
 
-#if defined(_MSC_VER)
+#if defined(_WIN32)
   gmtime_s(out, t);
 #elif defined(_POSIX_C_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_GNU_SOURCE) || defined(_BSD_SOURCE)
   gmtime_r(t, out);
@@ -1674,8 +1723,12 @@ static size_t logcie_render_tokens(char *buf, size_t cap, const char *fmt, const
   LOGCIE_INTERNAL_ASSERT(buf, "Render buffer is missing");
   LOGCIE_INTERNAL_ASSERT(cap > 0, "Render buffer has no capacity");
 
-  size_t needed   = 0;
-  size_t last_len = 0;
+  size_t  needed         = 0;
+  size_t  last_len       = 0;
+  size_t  group_depth    = 0;
+  uint8_t group_overflow = 0;
+
+  size_t group_lens[LOGCIE_GROUP_MAX_DEPTH] = {0};
 
   // NOTE: the timestamp is captured at the call site, in
   // LOGCIE_INTERNAL_CREATE_LOG. This is only the conversion of that instant
@@ -1709,6 +1762,11 @@ static size_t logcie_render_tokens(char *buf, size_t cap, const char *fmt, const
   while (*fmt != '\0') {
     if (*fmt != '$') {
       LOGCIE_INTERNAL_EMIT("%c", *fmt);
+
+      for (size_t i = 0; i < group_depth; i++) {
+        group_lens[i]++;
+      }
+
       fmt++;
       continue;
     }
@@ -1719,7 +1777,10 @@ static size_t logcie_render_tokens(char *buf, size_t cap, const char *fmt, const
       break;
     }
 
-    switch (*fmt) {
+    const char   token         = *fmt;
+    const size_t emited_before = needed;
+
+    switch (token) {
       case '$': LOGCIE_INTERNAL_EMIT("$"); break;
       case 'l': LOGCIE_INTERNAL_EMIT("%s", get_logcie_level_label(log->level)); break;
       case 'L': LOGCIE_INTERNAL_EMIT("%s", get_logcie_level_label_upper(log->level)); break;
@@ -1785,9 +1846,36 @@ static size_t logcie_render_tokens(char *buf, size_t cap, const char *fmt, const
         break;
       }
 
+      case '(': {
+        if (group_overflow || group_depth == LOGCIE_GROUP_MAX_DEPTH) {
+          group_overflow++;
+        } else {
+          group_lens[group_depth++] = 0;
+        }
+        break;
+      }
+
+      case ')': {
+        if (group_overflow) {
+          group_overflow--;
+        } else if (group_depth > 0) {
+          last_len = group_lens[--group_depth];
+        }
+        break;
+      }
+
       default:
         fprintf(stderr, "%sWARN: unknown format sequence '$%c'. Skipping...\n" LOGCIE_COLOR_RESET, get_logcie_level_color(LOGCIE_LEVEL_WARN), *fmt);
         break;
+    }
+
+    // NOTE: color sequences do not occupy visible columns.
+    if (group_depth && token != 'c' && token != 'r') {
+      size_t emitted = needed - emited_before;
+
+      for (size_t i = 0; i < group_depth; i++) {
+        group_lens[i] += emitted;
+      }
     }
 
     fmt++;
