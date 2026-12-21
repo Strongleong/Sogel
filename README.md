@@ -16,4 +16,4 @@ cc build.c -o build
 ./build && ./out/game
 ```
 
-Run `./build` help for more info.
+Run `./build --help` for more info.
