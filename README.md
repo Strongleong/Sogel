@@ -4,16 +4,27 @@ Strongleongs Own Game Engine Library
 
 TBD!
 
-## Building:
+## Table of Contents
 
-Sogel uses build system [build.c](https://github.com/strongleong/build.c)
+- [Building](#building)
+- [Related projects](#related-projects)
 
-Compile it once, then use the binary:
+## Building
 
+SOGEL uses [build.c](https://github.com/Strongleong/build.c).
+
+```console
+cc -o build build.c
+./build --help
 ```
-cc build.c -o build
 
-./build && ./out/game
-```
+The sample game uses [logcie](https://github.com/Strongleong/logcie) for logging.
 
-Run `./build --help` for more info.
+Run `./build` to compile the game and `./out/game` to start it.
+Run `./build test` with [Strum](https://github.com/Strongleong/Strum) on your `PATH` to check the frame rate calculation.
+
+## Related projects
+
+- [logcie](https://github.com/Strongleong/logcie) — Single-header logging with custom sinks.
+- [Strum](https://github.com/Strongleong/Strum) — Run command-line tests from `.tspec` files.
+- [Optly](https://github.com/Strongleong/Optly) — Command-line argument parsing in C.
