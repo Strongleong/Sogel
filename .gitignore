@@ -2,3 +2,5 @@ game
 *.log
 compile_commands.json
 build
+out/
+**/.side_effects/

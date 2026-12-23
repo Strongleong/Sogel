@@ -1,0 +1,13 @@
+:version 2
+
+:test fifty_frames_per_second
+:command compile
+:blob executable 2
+cc
+:blob args 45
+-std=gnu11 -I../.. fps.c -o .side_effects/fps
+:int return 0
+:command run
+:blob executable 17
+.side_effects/fps
+:int return 0
