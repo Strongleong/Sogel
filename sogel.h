@@ -471,8 +471,9 @@ static bool sogel_push_event(const SogelEvent *event) {
 }
 
 static void sogel_resize_buffer(uint16_t width, uint16_t height) {
+  // Reserve one byte per cell after the framebuffer for terminal output.
   size_t     new_size   = (size_t)width * height;
-  SogelCell *new_buffer = realloc(sogel_buffer, new_size * sizeof(*new_buffer));
+  SogelCell *new_buffer = realloc(sogel_buffer, new_size * (sizeof(*new_buffer) + 1));
 
   SOGEL_ASSERT(new_buffer != NULL, "Failed to allocate framebuffer");
 
@@ -849,35 +850,40 @@ SOGEL_DEF void sogel_render(void) {
   const uint16_t w = sogel_width;
 
   /* iovec layout: ANSI_HOME | row0 | '\n' | row1 | '\n' | ... | row_{h-1} (no '\n') */
-  uint16_t     iov_count = 1 + 2 * (uint16_t)h;
+  char        *chars = (char *)(sogel_buffer + sogel_buffer_size);
   struct iovec iov[1 + 2 * SOGEL_MAX_HEIGHT];
-  uint16_t     idx = 0;
+  size_t       idx = 0;
+
+  for (size_t i = 0; i < sogel_buffer_size; i++) {
+    chars[i] = sogel_buffer[i].ch;
+  }
 
   iov[idx].iov_base = (void *)SOGEL_ANSI_HOME;
   iov[idx].iov_len  = 3;
   idx++;
 
-  for (uint16_t y = 0; y < h - 1; y++) {
-    iov[idx].iov_base = sogel_buffer + (size_t)y * w;
+  for (uint16_t y = 0; y < h; y++) {
+    iov[idx].iov_base = chars + (size_t)y * w;
     iov[idx].iov_len  = w;
     idx++;
 
-    iov[idx].iov_base = (void *)"\n";
-    iov[idx].iov_len  = 1;
-    idx++;
-  }
+    if (y + 1 < h) {
+      iov[idx].iov_base = (void *)"\n";
+      iov[idx].iov_len  = 1;
+      idx++;
+    }
 
-  iov[idx].iov_base = sogel_buffer + (size_t)(h - 1) * w;
-  iov[idx].iov_len  = w;
+    if (y + 1 == h || idx >= 2 * SOGEL_MAX_HEIGHT) {
+      ssize_t total = writev(STDOUT_FILENO, iov, idx);
 
-  iov_count = idx;
+      if (total == -1) {
+        SOGEL_LOG_ERROR("writev failed: %s", strerror(errno));
+        break;
+      }
 
-  ssize_t total = writev(STDOUT_FILENO, iov, iov_count);
-
-  if (total == -1) {
-    SOGEL_LOG_ERROR("writev failed: %s", strerror(errno));
-  } else {
-    SOGEL_LOG_TRACE("Frame rendered, %zd bytes written", total);
+      SOGEL_LOG_TRACE("Rendered %zd bytes", total);
+      idx = 0;
+    }
   }
 
   fflush(stdout);
