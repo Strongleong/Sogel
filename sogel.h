@@ -158,10 +158,10 @@
 #define SOGEL_KEY_RIGHTBRACE   '}'
 #define SOGEL_KEY_PIPE         '|'
 #define SOGEL_KEY_TILDE        '~'
-#define SOGEL_MOUSE_LEFT       0b00000001
-#define SOGEL_MOUSE_RIGHT      0b00000010
-#define SOGEL_MOUSE_MIDDLE     0b00000100
-#define SOGEL_MOUSE_ANY        0b11111111
+#define SOGEL_MOUSE_LEFT       (1u << 0)
+#define SOGEL_MOUSE_MIDDLE     (1u << 1)
+#define SOGEL_MOUSE_RIGHT      (1u << 2)
+#define SOGEL_MOUSE_ANY        0xFFu
 #else
 #error "Keycodes only Unix+Term are supported"
 #endif
@@ -284,6 +284,7 @@ typedef struct SogelEvent {
       int16_t x;
       int16_t y;
       uint8_t button;
+      int8_t  scroll;
     } mouse;
     struct {
       uint32_t code;
@@ -334,6 +335,9 @@ SOGEL_DEF bool       sogel_is_key_released(uint16_t key);
 SOGEL_DEF int16_t    sogel_get_mouse_x(void);
 SOGEL_DEF int16_t    sogel_get_mouse_y(void);
 SOGEL_DEF bool       sogel_is_mouse_down(uint8_t button);
+SOGEL_DEF bool       sogel_is_mouse_pressed(uint8_t button);
+SOGEL_DEF bool       sogel_is_mouse_released(uint8_t button);
+SOGEL_DEF int8_t     sogel_get_mouse_scroll(void);
 SOGEL_DEF bool       sogel_is_mouse_down_any(uint8_t mask);
 SOGEL_DEF bool       sogel_is_mouse_down_all(uint8_t mask);
 // Colors
@@ -379,7 +383,10 @@ static bool sogel_keys_prev[SOGEL_MAX_KEY] = {0};
 #define SOGEL_MOUSE_BUTTONS_COUNT 8
 static int16_t sogel_mouse_x       = 0;
 static int16_t sogel_mouse_y       = 0;
-static uint8_t sogel_mouse_buttons = 0;
+static uint8_t sogel_mouse_buttons  = 0;
+static uint8_t sogel_mouse_pressed  = 0;
+static uint8_t sogel_mouse_released = 0;
+static int8_t  sogel_mouse_scroll   = 0;
 
 static SogelEvent sogel_events[SOGEL_MAX_EVENTS];
 static uint16_t   sogel_event_head = 0;
@@ -556,7 +563,7 @@ static bool sogel_parse_mouse_event(const uint8_t *buf, int32_t len, int32_t *co
   char type;
   int  parsed_bytes = 0;
 
-  int parsed = sscanf((const char *)buf, "\033[<%d;%d;%d%c%n", &b, &x, &y, &type, &parsed_bytes);
+  int parsed = sscanf((const char *)buf, "\033[<%3d;%5d;%5d%c%n", &b, &x, &y, &type, &parsed_bytes);
 
   if (parsed != 4) {
     return false;
@@ -564,29 +571,46 @@ static bool sogel_parse_mouse_event(const uint8_t *buf, int32_t len, int32_t *co
 
   SogelEvent e = {0};
 
-  const int8_t mouse_motion_mask   = 32;
-  const int8_t mouse_button_mask   = 3;
-  const int8_t mouse_button_offset = 1;
-
-  if ((b & mouse_motion_mask) != 0) {
-    e.type = SOGEL_EVENT_MOUSE_MOVE;
-  } else if (type == SOGEL_ANSI_MOUSE_PRESS) {
-    e.type = SOGEL_EVENT_MOUSE_DOWN;
-  } else {
-    e.type = SOGEL_EVENT_MOUSE_UP;
+  if ((type != 'M' && type != 'm') || b < 0 || b >= 128 || x < 1 || y < 1 || x > 32768 || y > 32768) {
+    return false;
   }
 
-  e.mouse.x      = (int16_t)x - 1;
-  e.mouse.y      = (int16_t)y - 1;
-  e.mouse.button = (uint8_t)(b & mouse_button_mask) + mouse_button_offset;
+  sogel_mouse_x = e.mouse.x = (int16_t)(x - 1);
+  sogel_mouse_y = e.mouse.y = (int16_t)(y - 1);
 
-  sogel_mouse_x = e.mouse.x;
-  sogel_mouse_y = e.mouse.y;
+  uint8_t button = b & 3;
 
-  if (e.type == SOGEL_EVENT_MOUSE_DOWN) {
-    sogel_mouse_buttons |= (1u << (e.mouse.button - 1));
-  } else if (e.type == SOGEL_EVENT_MOUSE_UP) {
-    sogel_mouse_buttons &= ~(1u << (e.mouse.button - 1));
+  if (b & 64) {
+    // Wheel reports have no matching release.
+    *consumed = parsed_bytes;
+
+    if (button > 1 || type == 'm') {
+      return true;
+    }
+
+    e.type         = SOGEL_EVENT_MOUSE_SCROLL;
+    e.mouse.scroll = button == 0 ? 1 : -1;
+
+    if (
+      (e.mouse.scroll > 0 && sogel_mouse_scroll < INT8_MAX) ||
+      (e.mouse.scroll < 0 && sogel_mouse_scroll > INT8_MIN)
+    ) {
+      sogel_mouse_scroll += e.mouse.scroll;
+    }
+  } else {
+    e.mouse.button = button == 3 ? 0 : (1u << button);
+
+    if (b & 32) {
+      e.type = SOGEL_EVENT_MOUSE_MOVE;
+    } else if (type == SOGEL_ANSI_MOUSE_PRESS) {
+      e.type = SOGEL_EVENT_MOUSE_DOWN;
+      sogel_mouse_pressed |= e.mouse.button & ~sogel_mouse_buttons;
+      sogel_mouse_buttons |= e.mouse.button;
+    } else {
+      e.type = SOGEL_EVENT_MOUSE_UP;
+      sogel_mouse_released |= e.mouse.button & sogel_mouse_buttons;
+      sogel_mouse_buttons &= ~e.mouse.button;
+    }
   }
 
   sogel_push_event(&e);
@@ -717,7 +741,10 @@ SOGEL_DEF void sogel_deinit(void) {
 
   memset(sogel_keys_curr, 0, sizeof(sogel_keys_curr));
   memset(sogel_keys_prev, 0, sizeof(sogel_keys_prev));
-  sogel_mouse_buttons = 0;
+  sogel_mouse_pressed  = 0;
+  sogel_mouse_released = 0;
+  sogel_mouse_scroll   = 0;
+  sogel_mouse_buttons  = 0;
   sogel_mouse_x       = 0;
   sogel_mouse_y       = 0;
 
@@ -968,6 +995,10 @@ SOGEL_DEF bool sogel_timer_elapsed(SogelTimer *t) {
 }
 
 SOGEL_DEF void sogel_poll_events(void) {
+  sogel_mouse_pressed  = 0;
+  sogel_mouse_released = 0;
+  sogel_mouse_scroll   = 0;
+
   memcpy(sogel_keys_prev, sogel_keys_curr, sizeof(sogel_keys_prev));
   memset(sogel_keys_curr, 0, sizeof(sogel_keys_curr));
 
@@ -984,13 +1015,14 @@ SOGEL_DEF void sogel_poll_events(void) {
 #ifdef SOGEL_PLATFORM_UNIX
   SOGEL_ASSERT(sogel_termios_saved, "Input not set up – call sogel_init() first");
 
-  uint8_t buf[SOGEL_INPUT_BUFFER_SIZE];
-  int32_t n = read(STDIN_FILENO, buf, sizeof(buf));
+  uint8_t buf[SOGEL_INPUT_BUFFER_SIZE + 1];
+  int32_t n = read(STDIN_FILENO, buf, sizeof(buf) - 1);
 
   // no data = not an error
   if (n == -1 && errno != EAGAIN) {
     SOGEL_LOG_ERROR("read from stdin failed: %s", strerror(errno));
   } else if (n > 0) {
+    buf[n] = '\0';
     sogel_process_input_buffer(buf, n);
     SOGEL_LOG_TRACE("Processed %d input bytes", n);
   }
@@ -1052,8 +1084,19 @@ SOGEL_DEF int16_t sogel_get_mouse_y(void) {
 }
 
 SOGEL_DEF bool sogel_is_mouse_down(uint8_t button) {
-  if (button == 0 || button > 8) return false;
-  return (sogel_mouse_buttons & (1u << (button - 1))) != 0;
+  return sogel_is_mouse_down_any(button);
+}
+
+SOGEL_DEF bool sogel_is_mouse_pressed(uint8_t button) {
+  return (sogel_mouse_pressed & button) != 0;
+}
+
+SOGEL_DEF bool sogel_is_mouse_released(uint8_t button) {
+  return (sogel_mouse_released & button) != 0;
+}
+
+SOGEL_DEF int8_t sogel_get_mouse_scroll(void) {
+  return sogel_mouse_scroll;
 }
 
 SOGEL_DEF bool sogel_is_mouse_down_any(uint8_t mask) {
