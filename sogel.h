@@ -58,6 +58,8 @@
 #endif
 
 #if SOGEL_BACKEND == SOGEL_BACKEND_TERMINAL
+#define SOGEL_ANSI_ALT_ON          "\033[?1049h"
+#define SOGEL_ANSI_ALT_OFF         "\033[?1049l"
 #define SOGEL_ANSI_CLEAR_SCREEN    "\033[2J"
 #define SOGEL_ANSI_HOME            "\033[H"
 #define SOGEL_ANSI_CURSOR_HIDE     "\033[?25l"
@@ -432,6 +434,7 @@ static void sogel_terminal_restore(void) {
   printf(SOGEL_ANSI_MOUSE_TRACK_OFF);
   printf(SOGEL_ANSI_SGR_OFF);
   printf(SOGEL_ANSI_CURSOR_SHOW);
+  printf(SOGEL_ANSI_ALT_OFF);
   fflush(stdout);
 #else
 #error "sogel_terminal_restore" is not supported on your platform yet
@@ -461,6 +464,7 @@ static void sogel_terminal_enable_raw(void) {
     sogel_termios_saved = true;
     SOGEL_LOG_DEBUG("Terminal settings are saved");
 
+    printf(SOGEL_ANSI_ALT_ON);
     printf(SOGEL_ANSI_MOUSE_TRACK_ON);
     printf(SOGEL_ANSI_SGR_ON);
     fflush(stdout);
@@ -669,10 +673,9 @@ SOGEL_DEF void sogel_init(uint32_t fps) {
   SOGEL_LOG_INFO("Sogel initialising (backend %d)", SOGEL_BACKEND);
 
 #if SOGEL_BACKEND == SOGEL_BACKEND_TERMINAL
-  sogel_clear_term();
-
 #ifdef SOGEL_PLATFORM_UNIX
   sogel_terminal_enable_raw();
+  sogel_clear_term();
   sogel_hide_cursor();
 
   struct sigaction action = {0};
