@@ -290,6 +290,8 @@ static Object help_text = {
 
 // ==============================
 
+#define TRAIL_CAPACITY 64
+
 typedef struct Trail {
   int16_t  x;
   int16_t  y;
@@ -302,34 +304,37 @@ typedef struct MouseBrush {
   char      *fade_chars;
   uint8_t    num_fade_chars;
 
-  Trail trail[8];
+  Trail trail[TRAIL_CAPACITY];
 
   uint16_t trail_head;
   uint16_t trail_count;
-
-  int16_t last_x, last_y;
 } MouseBrush;
 
 void update_mouse_brush(Object *obj, uint64_t delta_ms) {
   MouseBrush *this = (MouseBrush *)obj;
   (void)delta_ms;
 
-  if (!sogel_is_mouse_down(SOGEL_MOUSE_ANY)) {
+  if (!sogel_is_mouse_down_any(SOGEL_MOUSE_ANY)) {
     return;
   }
 
-  int16_t x = sogel_get_mouse_x();
-  int16_t y = sogel_get_mouse_y();
+  int16_t  x   = sogel_get_mouse_x();
+  int16_t  y   = sogel_get_mouse_y();
+  uint64_t now = sogel_get_time_ms();
 
-  if (x == this->last_x && y == this->last_y) return;
-  this->last_x = x;
-  this->last_y = y;
+  if (this->trail_count > 0) {
+    Trail *last = &this->trail[(this->trail_head + TRAIL_CAPACITY - 1) % TRAIL_CAPACITY];
 
-  uint64_t now                  = sogel_get_time_ms();
+    if (last->x == x && last->y == y) {
+      last->ts = now;
+      return;
+    }
+  }
+
   this->trail[this->trail_head] = (Trail){x, y, now};
-  this->trail_head              = (this->trail_head + 1) % 8;
+  this->trail_head              = (this->trail_head + 1) % TRAIL_CAPACITY;
 
-  if (this->trail_count < 8) {
+  if (this->trail_count < TRAIL_CAPACITY) {
     this->trail_count++;
   }
 }
@@ -339,12 +344,12 @@ void draw_mouse_brush(Object *obj, uint64_t delta_ms) {
   (void)delta_ms;
 
   uint64_t now   = sogel_get_time_ms();
-  uint16_t start = (this->trail_head - this->trail_count) % 8;
+  uint16_t start = (this->trail_head + TRAIL_CAPACITY - this->trail_count) % TRAIL_CAPACITY;
 
   uint32_t trail_lifetime_ms = 700;
 
   for (uint16_t i = 0; i < this->trail_count; i++) {
-    uint16_t idx = (start + i) % 8;
+    uint16_t idx = (start + i) % TRAIL_CAPACITY;
     int16_t  x   = this->trail[idx].x;
     int16_t  y   = this->trail[idx].y;
     uint64_t age = now - this->trail[idx].ts;
@@ -369,8 +374,6 @@ static MouseBrush mouse_brush = {
   .num_fade_chars = 7,
   .trail_head     = 0,
   .trail_count    = 0,
-  .last_x         = 0,
-  .last_y         = 0,
 };
 
 // ==============================
