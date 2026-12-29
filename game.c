@@ -278,7 +278,7 @@ static Ball ball = {
 
 void draw_help_text(Object *obj, uint64_t delta_ms) {
   (void)delta_ms;
-  (void) obj;
+  (void)obj;
   const char *text =
     "Press <ESC> to quit. Use <UP>, <DOWN>, <LEFT> and <RIGHT> keys to control the waving man. "
     "(press <SPACE> to flip) Ball uses delta: ";
@@ -301,8 +301,8 @@ typedef struct Trail {
 } Trail;
 
 typedef struct MouseBrush {
-  Object     header;
-  char       brush;
+  Object header;
+  char   brush;
 
   Trail trail[TRAIL_CAPACITY];
 
@@ -393,10 +393,10 @@ static MouseBrush mouse_brush = {
 // ==============================
 
 typedef struct FpsOverlay {
-  Object     header;
-  uint64_t   accum_ms;
-  uint32_t   frame_count;
-  uint32_t   fps;
+  Object   header;
+  uint64_t accum_ms;
+  uint32_t frame_count;
+  uint32_t fps;
 } FpsOverlay;
 
 void draw_fps_overlay(Object *obj, uint64_t delta_ms) {
@@ -439,6 +439,7 @@ int main(void) {
 
   setup_logcie();
   sogel_init(60);
+  sogel_set_clear_color(SOGEL_MAGENTA);
 
   sogel_add_object(&help_text);
   sogel_add_object(&mouse_brush.header);

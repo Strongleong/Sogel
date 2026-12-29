@@ -416,8 +416,8 @@ static bool sogel_keys_curr[SOGEL_MAX_KEY] = {0};
 static bool sogel_keys_prev[SOGEL_MAX_KEY] = {0};
 
 #define SOGEL_MOUSE_BUTTONS_COUNT 8
-static int16_t sogel_mouse_x       = 0;
-static int16_t sogel_mouse_y       = 0;
+static int16_t sogel_mouse_x        = 0;
+static int16_t sogel_mouse_y        = 0;
 static uint8_t sogel_mouse_buttons  = 0;
 static uint8_t sogel_mouse_pressed  = 0;
 static uint8_t sogel_mouse_released = 0;
@@ -621,7 +621,7 @@ static void sogel_parse_mouse_event(const char *seq) {
   sogel_mouse_x = e.mouse.x = (int16_t)(x - 1);
   sogel_mouse_y = e.mouse.y = (int16_t)(y - 1);
 
-  e.modifiers = (b >> 2) & 7;
+  e.modifiers    = (b >> 2) & 7;
   uint8_t button = b & 3;
 
   if (b & 64) {
@@ -710,13 +710,26 @@ static void sogel_parse_escape(const char *seq) {
 
   if (final == '~') {
     static const uint16_t keys[] = {
-      [1]  = SOGEL_KEY_HOME,    [2]  = SOGEL_KEY_INSERT, [3]  = SOGEL_KEY_DELETE,
-      [4]  = SOGEL_KEY_END,     [5]  = SOGEL_KEY_PAGE_UP, [6]  = SOGEL_KEY_PAGE_DOWN,
-      [7]  = SOGEL_KEY_HOME,    [8]  = SOGEL_KEY_END,
-      [11] = SOGEL_KEY_F1,      [12] = SOGEL_KEY_F2,     [13] = SOGEL_KEY_F3,
-      [14] = SOGEL_KEY_F4,      [15] = SOGEL_KEY_F5,     [17] = SOGEL_KEY_F6,
-      [18] = SOGEL_KEY_F7,      [19] = SOGEL_KEY_F8,     [20] = SOGEL_KEY_F9,
-      [21] = SOGEL_KEY_F10,     [23] = SOGEL_KEY_F11,    [24] = SOGEL_KEY_F12,
+      [1]  = SOGEL_KEY_HOME,
+      [2]  = SOGEL_KEY_INSERT,
+      [3]  = SOGEL_KEY_DELETE,
+      [4]  = SOGEL_KEY_END,
+      [5]  = SOGEL_KEY_PAGE_UP,
+      [6]  = SOGEL_KEY_PAGE_DOWN,
+      [7]  = SOGEL_KEY_HOME,
+      [8]  = SOGEL_KEY_END,
+      [11] = SOGEL_KEY_F1,
+      [12] = SOGEL_KEY_F2,
+      [13] = SOGEL_KEY_F3,
+      [14] = SOGEL_KEY_F4,
+      [15] = SOGEL_KEY_F5,
+      [17] = SOGEL_KEY_F6,
+      [18] = SOGEL_KEY_F7,
+      [19] = SOGEL_KEY_F8,
+      [20] = SOGEL_KEY_F9,
+      [21] = SOGEL_KEY_F10,
+      [23] = SOGEL_KEY_F11,
+      [24] = SOGEL_KEY_F12,
     };
 
     if (number >= sizeof(keys) / sizeof(keys[0]) || !keys[number]) {
@@ -740,7 +753,10 @@ static void sogel_parse_escape(const char *seq) {
       case 'Q': key = SOGEL_KEY_F2; break;
       case 'R': key = SOGEL_KEY_F3; break;
       case 'S': key = SOGEL_KEY_F4; break;
-      case 'Z': key = SOGEL_KEY_TAB; mods = 2; break;
+      case 'Z':
+        key  = SOGEL_KEY_TAB;
+        mods = 2;
+        break;
       default: return;
     }
   }
@@ -880,8 +896,8 @@ SOGEL_DEF void sogel_init(uint32_t fps) {
   sogel_hide_cursor();
 
   struct sigaction action = {0};
-  action.sa_handler = sogel_sigwinch_handler;
-  action.sa_flags   = SA_RESTART;
+  action.sa_handler       = sogel_sigwinch_handler;
+  action.sa_flags         = SA_RESTART;
   sigemptyset(&action.sa_mask);
 
   int rc = sigaction(SIGWINCH, &action, NULL);
@@ -925,8 +941,8 @@ SOGEL_DEF void sogel_deinit(void) {
   sogel_mouse_released = 0;
   sogel_mouse_scroll   = 0;
   sogel_mouse_buttons  = 0;
-  sogel_mouse_x       = 0;
-  sogel_mouse_y       = 0;
+  sogel_mouse_x        = 0;
+  sogel_mouse_y        = 0;
 
   sogel_frame_start_us = 0;
   sogel_frame_delta_ms = 0;
@@ -1084,7 +1100,7 @@ SOGEL_DEF void sogel_begin_frame(void) {
 SOGEL_DEF void sogel_end_frame(void) {
   sogel_render();
 
-  uint64_t elapsed = sogel_get_time_us() - sogel_frame_start_us;
+  uint64_t elapsed     = sogel_get_time_us() - sogel_frame_start_us;
   sogel_frame_start_us = 0;
 
   if (elapsed < sogel_frame_delay_us) {
@@ -1122,7 +1138,7 @@ SOGEL_DEF void sogel_draw(void) {
 
 static uint64_t sogel_get_time_us(void) {
   struct timespec ts;
-  int rc = clock_gettime(CLOCK_MONOTONIC, &ts);
+  int             rc = clock_gettime(CLOCK_MONOTONIC, &ts);
   SOGEL_ASSERT(rc == 0, "clock_gettime failed");
 
   return (uint64_t)ts.tv_sec * UINT64_C(1000000) + (uint64_t)ts.tv_nsec / 1000;
