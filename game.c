@@ -439,7 +439,6 @@ int main(void) {
 
   setup_logcie();
   sogel_init(60);
-  sogel_set_clear_color(SOGEL_MAGENTA);
 
   sogel_add_object(&help_text);
   sogel_add_object(&mouse_brush.header);

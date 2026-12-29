@@ -375,7 +375,7 @@ SOGEL_DEF int8_t     sogel_get_mouse_scroll(void);
 SOGEL_DEF bool       sogel_is_mouse_down_any(uint8_t mask);
 SOGEL_DEF bool       sogel_is_mouse_down_all(uint8_t mask);
 // Colors
-// Accept 0xRRGGBB or 0xAARRGGBB. RGB defaults to opaque. SOGEL_DEFAULT uses the terminal color.
+// Accept 0xRRGGBB or 0xAARRGGBB. RGB defaults to opaque. SOGEL_DEFAULT uses the terminal foreground or the clear background.
 SOGEL_DEF SogelColor sogel_color(uint32_t color);
 
 #ifdef SOGEL_IMPLEMENTATION
@@ -403,13 +403,13 @@ static uint16_t sogel_height         = 24;
 static uint32_t sogel_fps            = 60;
 static uint64_t sogel_frame_delay_us = 16667;
 
-static SogelCell *sogel_buffer = NULL;
-static SogelColor sogel_fg;
-static SogelColor sogel_bg;
-static SogelColor sogel_clear_color;
+static SogelCell *sogel_buffer      = NULL;
+static SogelColor sogel_fg          = {0};
+static SogelColor sogel_bg          = {0};
+static SogelColor sogel_clear_color = {0};
 
-static Object *sogel_objects[SOGEL_MAX_OBJECTS];
-static size_t  sogel_objects_count = 0;
+static Object *sogel_objects[SOGEL_MAX_OBJECTS] = {NULL};
+static size_t  sogel_objects_count              = 0;
 
 #define SOGEL_MAX_KEY 512
 static bool sogel_keys_curr[SOGEL_MAX_KEY] = {0};
@@ -423,19 +423,19 @@ static uint8_t sogel_mouse_pressed  = 0;
 static uint8_t sogel_mouse_released = 0;
 static int8_t  sogel_mouse_scroll   = 0;
 
-static uint8_t  sogel_key_mods[SOGEL_MAX_KEY];
-static uint32_t sogel_codepoint;
-static uint32_t sogel_utf8_min;
-static uint8_t  sogel_utf8_left;
-static uint8_t  sogel_utf8_mods;
+static uint8_t  sogel_key_mods[SOGEL_MAX_KEY] = {0};
+static uint32_t sogel_codepoint               = 0;
+static uint32_t sogel_utf8_min                = 0;
+static uint8_t  sogel_utf8_left               = 0;
+static uint8_t  sogel_utf8_mods               = 0;
 
-static char     sogel_escape[32];
+static char     sogel_escape[32] = {0};
 static size_t   sogel_escape_len = 0;
 static uint64_t sogel_escape_ms  = 0;
 
-static SogelEvent sogel_events[SOGEL_MAX_EVENTS];
-static uint16_t   sogel_event_head = 0;
-static uint16_t   sogel_event_tail = 0;
+static SogelEvent sogel_events[SOGEL_MAX_EVENTS] = {{0}};
+static uint16_t   sogel_event_head               = 0;
+static uint16_t   sogel_event_tail               = 0;
 
 static uint64_t sogel_get_time_us(void);
 
@@ -443,11 +443,11 @@ static uint64_t sogel_frame_start_us = 0;
 static uint64_t sogel_last_tick      = 0;
 static uint64_t sogel_frame_delta_ms = 0;
 
-static TermState sogel_orig_termios;
+static TermState sogel_orig_termios  = {0};
 static bool      sogel_termios_saved = false;
 
-static int              sogel_orig_flags;
-static struct sigaction sogel_orig_sigwinch;
+static int              sogel_orig_flags    = 0;
+static struct sigaction sogel_orig_sigwinch = {0};
 
 static volatile sig_atomic_t sogel_terminal_resized = 0;
 static uint64_t              sogel_last_resize_ms   = 0;
@@ -1190,8 +1190,14 @@ SOGEL_DEF void sogel_render(void) {
         sogel_terminal_emit_rgb(38, fg);
       }
 
-      if (row[x].bg.value != bg.value) {
-        bg = row[x].bg;
+      SogelColor cell_bg = row[x].bg;
+
+      if (cell_bg.value == SOGEL_DEFAULT.value) {
+        cell_bg = sogel_clear_color;
+      }
+
+      if (cell_bg.value != bg.value) {
+        bg = cell_bg;
         sogel_terminal_emit_rgb(48, bg);
       }
 
