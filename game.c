@@ -412,7 +412,8 @@ void draw_fps_overlay(Object *obj, uint64_t delta_ms) {
   }
 
   LOGCIE_DEBUG("FPS: %" PRIu32 ", dt: %" PRIu64 " ms", fps->fps, delta_ms);
-  sogel_draw_textf(0, sogel_get_height() - 2, "FPS: %" PRIu32 "  dt: %" PRIu64 " ms", fps->fps, delta_ms);
+  const char *focus = sogel_is_focused() ? "Focused" : "Not focused";
+  sogel_draw_textf(0, sogel_get_height() - 2, "FPS: %" PRIu32 "  dt: %" PRIu64 " ms  %s", fps->fps, delta_ms, focus);
 }
 
 static FpsOverlay fps_overlay = {

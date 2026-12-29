@@ -325,6 +325,35 @@ typedef struct SogelEvent {
   };
 } SogelEvent;
 
+#define SOGEL_MAX_KEY 512
+
+typedef struct SogelButton {
+  bool    down;
+  bool    pressed;
+  bool    released;
+  uint8_t modifiers;
+} SogelButton;
+
+typedef struct SogelKeyboard {
+  SogelButton keys[SOGEL_MAX_KEY];
+} SogelKeyboard;
+
+typedef struct SogelMouse {
+  int16_t x;
+  int16_t y;
+  uint8_t down;
+  uint8_t pressed;
+  uint8_t released;
+  int8_t  scroll;
+} SogelMouse;
+
+typedef struct SogelWindow {
+  uint16_t width;
+  uint16_t height;
+  bool     focused;
+  bool     resized;
+} SogelWindow;
+
 // Lifecycle
 SOGEL_DEF void       sogel_init(uint32_t fps);
 SOGEL_DEF void       sogel_deinit(void);
@@ -374,6 +403,13 @@ SOGEL_DEF bool       sogel_is_mouse_released(uint8_t button);
 SOGEL_DEF int8_t     sogel_get_mouse_scroll(void);
 SOGEL_DEF bool       sogel_is_mouse_down_any(uint8_t mask);
 SOGEL_DEF bool       sogel_is_mouse_down_all(uint8_t mask);
+SOGEL_DEF bool       sogel_is_focused(void);
+SOGEL_DEF bool       sogel_is_resized(void);
+
+SOGEL_DEF const SogelKeyboard *sogel_get_keyboard(void);
+SOGEL_DEF const SogelMouse    *sogel_get_mouse(void);
+SOGEL_DEF const SogelWindow   *sogel_get_window(void);
+
 // Colors
 // Accept 0xRRGGBB or 0xAARRGGBB. RGB defaults to opaque. SOGEL_DEFAULT uses the terminal foreground or the clear background.
 SOGEL_DEF SogelColor sogel_color(uint32_t color);
@@ -398,8 +434,10 @@ typedef struct termios TermState;
 #error Your platfor is not supported yet
 #endif
 
-static uint16_t sogel_width          = 80;
-static uint16_t sogel_height         = 24;
+static SogelKeyboard sogel_keyboard = {0};
+static SogelMouse    sogel_mouse    = {0};
+static SogelWindow   sogel_window   = {.width = 80, .height = 24, .focused = false, .resized = false};
+
 static uint32_t sogel_fps            = 60;
 static uint64_t sogel_frame_delay_us = 16667;
 
@@ -411,23 +449,13 @@ static SogelColor sogel_clear_color = {0};
 static Object *sogel_objects[SOGEL_MAX_OBJECTS] = {NULL};
 static size_t  sogel_objects_count              = 0;
 
-#define SOGEL_MAX_KEY 512
-static bool sogel_keys_curr[SOGEL_MAX_KEY] = {0};
-static bool sogel_keys_prev[SOGEL_MAX_KEY] = {0};
+// Traditional terminals report presses and repeats, but no key releases.
+static bool sogel_terminal_keys[SOGEL_MAX_KEY] = {false};
 
-#define SOGEL_MOUSE_BUTTONS_COUNT 8
-static int16_t sogel_mouse_x        = 0;
-static int16_t sogel_mouse_y        = 0;
-static uint8_t sogel_mouse_buttons  = 0;
-static uint8_t sogel_mouse_pressed  = 0;
-static uint8_t sogel_mouse_released = 0;
-static int8_t  sogel_mouse_scroll   = 0;
-
-static uint8_t  sogel_key_mods[SOGEL_MAX_KEY] = {0};
-static uint32_t sogel_codepoint               = 0;
-static uint32_t sogel_utf8_min                = 0;
-static uint8_t  sogel_utf8_left               = 0;
-static uint8_t  sogel_utf8_mods               = 0;
+static uint32_t sogel_codepoint = 0;
+static uint32_t sogel_utf8_min  = 0;
+static uint8_t  sogel_utf8_left = 0;
+static uint8_t  sogel_utf8_mods = 0;
 
 static char     sogel_escape[32] = {0};
 static size_t   sogel_escape_len = 0;
@@ -568,6 +596,84 @@ static bool sogel_push_event(const SogelEvent *event) {
   return true;
 }
 
+static bool sogel_process_event(const SogelEvent *event) {
+  // Update state even when the queue is full.
+  switch (event->type) {
+    case SOGEL_EVENT_RESIZE:
+      sogel_set_size(event->resize.width, event->resize.height);
+      break;
+
+    case SOGEL_EVENT_FOCUS_GAINED:
+      sogel_window.focused = true;
+      break;
+
+    case SOGEL_EVENT_FOCUS_LOST:
+      sogel_window.focused = false;
+      sogel_mouse.released |= sogel_mouse.down;
+      sogel_mouse.down = 0;
+
+      for (uint16_t k = 0; k < SOGEL_MAX_KEY; k++) {
+        if (sogel_keyboard.keys[k].down) {
+          SogelEvent up = {.type = SOGEL_EVENT_KEY_UP, .modifiers = sogel_keyboard.keys[k].modifiers, .key.key = k};
+          sogel_process_event(&up);
+        }
+      }
+
+      break;
+
+    case SOGEL_EVENT_KEY_DOWN:
+    case SOGEL_EVENT_KEY_UP:   {
+      if (event->key.key >= SOGEL_MAX_KEY) {
+        return false;
+      }
+
+      SogelButton *key  = &sogel_keyboard.keys[event->key.key];
+      bool         down = event->type == SOGEL_EVENT_KEY_DOWN;
+
+      if (down != key->down) {
+        key->pressed |= down;
+        key->released |= !down;
+        key->down = down;
+      }
+
+      key->modifiers = event->modifiers;
+      break;
+    }
+
+    case SOGEL_EVENT_MOUSE_MOVE:
+    case SOGEL_EVENT_MOUSE_DOWN:
+    case SOGEL_EVENT_MOUSE_UP:
+    case SOGEL_EVENT_MOUSE_SCROLL: {
+      sogel_mouse.x = event->mouse.x;
+      sogel_mouse.y = event->mouse.y;
+
+      uint8_t button = event->mouse.button;
+
+      if (event->type == SOGEL_EVENT_MOUSE_DOWN) {
+        sogel_mouse.pressed |= button & ~sogel_mouse.down;
+        sogel_mouse.down |= button;
+      } else if (event->type == SOGEL_EVENT_MOUSE_UP) {
+        sogel_mouse.released |= button & sogel_mouse.down;
+        sogel_mouse.down &= ~button;
+      } else if (event->type == SOGEL_EVENT_MOUSE_SCROLL) {
+        int scroll = sogel_mouse.scroll + event->mouse.scroll;
+
+        if (scroll > INT8_MAX) scroll = INT8_MAX;
+        if (scroll < INT8_MIN) scroll = INT8_MIN;
+
+        sogel_mouse.scroll = (int8_t)scroll;
+      }
+
+      break;
+    }
+
+    default:
+      break;
+  }
+
+  return sogel_push_event(event);
+}
+
 static void sogel_resize_buffer(uint16_t width, uint16_t height) {
   size_t     new_size   = (size_t)width * height;
   SogelCell *new_buffer = realloc(sogel_buffer, new_size * sizeof(*new_buffer));
@@ -585,8 +691,6 @@ static bool sogel_update_terminal_size(void) {
     return false;
   }
 
-  sogel_set_size(ws.ws_col, ws.ws_row);
-
   SogelEvent e = {
     .type = SOGEL_EVENT_RESIZE,
   };
@@ -594,7 +698,7 @@ static bool sogel_update_terminal_size(void) {
   e.resize.width  = ws.ws_col;
   e.resize.height = ws.ws_row;
 
-  sogel_push_event(&e);
+  sogel_process_event(&e);
 
   return true;
 #endif
@@ -618,8 +722,8 @@ static void sogel_parse_mouse_event(const char *seq) {
     return;
   }
 
-  sogel_mouse_x = e.mouse.x = (int16_t)(x - 1);
-  sogel_mouse_y = e.mouse.y = (int16_t)(y - 1);
+  e.mouse.x = (int16_t)(x - 1);
+  e.mouse.y = (int16_t)(y - 1);
 
   e.modifiers    = (b >> 2) & 7;
   uint8_t button = b & 3;
@@ -632,13 +736,6 @@ static void sogel_parse_mouse_event(const char *seq) {
 
     e.type         = SOGEL_EVENT_MOUSE_SCROLL;
     e.mouse.scroll = button == 0 ? 1 : -1;
-
-    if (
-      (e.mouse.scroll > 0 && sogel_mouse_scroll < INT8_MAX) ||
-      (e.mouse.scroll < 0 && sogel_mouse_scroll > INT8_MIN)
-    ) {
-      sogel_mouse_scroll += e.mouse.scroll;
-    }
   } else {
     e.mouse.button = button == 3 ? 0 : (1u << button);
 
@@ -646,24 +743,19 @@ static void sogel_parse_mouse_event(const char *seq) {
       e.type = SOGEL_EVENT_MOUSE_MOVE;
     } else if (type == SOGEL_ANSI_MOUSE_PRESS) {
       e.type = SOGEL_EVENT_MOUSE_DOWN;
-      sogel_mouse_pressed |= e.mouse.button & ~sogel_mouse_buttons;
-      sogel_mouse_buttons |= e.mouse.button;
     } else {
       e.type = SOGEL_EVENT_MOUSE_UP;
-      sogel_mouse_released |= e.mouse.button & sogel_mouse_buttons;
-      sogel_mouse_buttons &= ~e.mouse.button;
     }
   }
 
-  sogel_push_event(&e);
+  sogel_process_event(&e);
 }
 
 static void sogel_press_key(uint16_t key, uint8_t modifiers) {
-  sogel_keys_curr[key] = true;
-  sogel_key_mods[key]  = modifiers;
+  sogel_terminal_keys[key] = true;
 
   SogelEvent e = {.type = SOGEL_EVENT_KEY_DOWN, .modifiers = modifiers, .key.key = key};
-  sogel_push_event(&e);
+  sogel_process_event(&e);
 }
 
 static void sogel_parse_escape(const char *seq) {
@@ -675,14 +767,8 @@ static void sogel_parse_escape(const char *seq) {
   if (strcmp(seq, "\033[I") == 0 || strcmp(seq, "\033[O") == 0) {
     bool gained = seq[2] == 'I';
 
-    if (!gained) {
-      sogel_mouse_released |= sogel_mouse_buttons;
-      sogel_mouse_buttons = 0;
-      memset(sogel_keys_curr, 0, sizeof(sogel_keys_curr));
-    }
-
     SogelEvent e = {.type = gained ? SOGEL_EVENT_FOCUS_GAINED : SOGEL_EVENT_FOCUS_LOST};
-    sogel_push_event(&e);
+    sogel_process_event(&e);
     return;
   }
 
@@ -766,7 +852,7 @@ static void sogel_parse_escape(const char *seq) {
 
 static void sogel_emit_char(uint32_t codepoint, uint8_t modifiers) {
   SogelEvent e = {.type = SOGEL_EVENT_CHAR, .modifiers = modifiers, .character.codepoint = codepoint};
-  sogel_push_event(&e);
+  sogel_process_event(&e);
 }
 
 static void sogel_input_char(uint8_t ch, uint8_t modifiers) {
@@ -876,16 +962,18 @@ static void sogel_process_input_buffer(const uint8_t *buf, size_t n) {
   }
 }
 
-static void sogel_generate_key_up_events(void) {
+static void sogel_terminal_generate_key_up_events(void) {
   for (uint16_t k = 0; k < SOGEL_MAX_KEY; k++) {
-    if (!sogel_keys_curr[k] && sogel_keys_prev[k]) {
-      SogelEvent e = {.type = SOGEL_EVENT_KEY_UP, .modifiers = sogel_key_mods[k], .key.key = k};
-      sogel_push_event(&e);
+    if (sogel_keyboard.keys[k].down && !sogel_terminal_keys[k]) {
+      SogelEvent e = {.type = SOGEL_EVENT_KEY_UP, .modifiers = sogel_keyboard.keys[k].modifiers, .key.key = k};
+      sogel_process_event(&e);
     }
   }
 }
 
 SOGEL_DEF void sogel_init(uint32_t fps) {
+  // Assume focus until the terminal reports otherwise.
+  sogel_window.focused = true;
   sogel_set_fps(fps);
   SOGEL_LOG_INFO("Sogel initialising (backend %d)", SOGEL_BACKEND);
 
@@ -904,7 +992,7 @@ SOGEL_DEF void sogel_init(uint32_t fps) {
   SOGEL_ASSERT(rc == 0, "Failed to install SIGWINCH handler");
 
   if (!sogel_update_terminal_size()) {
-    sogel_set_size(sogel_width, sogel_height);
+    sogel_set_size(sogel_window.width, sogel_window.height);
   }
 #else
 #error "sogel_init: platform input init not implemented"
@@ -935,14 +1023,11 @@ SOGEL_DEF void sogel_deinit(void) {
   sogel_escape_len    = 0;
   sogel_utf8_left     = 0;
 
-  memset(sogel_keys_curr, 0, sizeof(sogel_keys_curr));
-  memset(sogel_keys_prev, 0, sizeof(sogel_keys_prev));
-  sogel_mouse_pressed  = 0;
-  sogel_mouse_released = 0;
-  sogel_mouse_scroll   = 0;
-  sogel_mouse_buttons  = 0;
-  sogel_mouse_x        = 0;
-  sogel_mouse_y        = 0;
+  sogel_keyboard       = (SogelKeyboard){0};
+  sogel_mouse          = (SogelMouse){0};
+  sogel_window.focused = false;
+  sogel_window.resized = false;
+  memset(sogel_terminal_keys, 0, sizeof(sogel_terminal_keys));
 
   sogel_frame_start_us = 0;
   sogel_frame_delta_ms = 0;
@@ -972,8 +1057,12 @@ SOGEL_DEF uint64_t sogel_get_frame_delta_ms(void) {
 SOGEL_DEF void sogel_set_size(uint16_t width, uint16_t height) {
   SOGEL_ASSERT(width > 0 && height > 0, "Width and height must be greater than 0");
 
-  sogel_width  = width;
-  sogel_height = height;
+  if (sogel_window.width != width || sogel_window.height != height) {
+    sogel_window.resized = true;
+  }
+
+  sogel_window.width  = width;
+  sogel_window.height = height;
 
   sogel_resize_buffer(width, height);
 
@@ -982,11 +1071,31 @@ SOGEL_DEF void sogel_set_size(uint16_t width, uint16_t height) {
 }
 
 SOGEL_DEF uint16_t sogel_get_width(void) {
-  return sogel_width;
+  return sogel_window.width;
 }
 
 SOGEL_DEF uint16_t sogel_get_height(void) {
-  return sogel_height;
+  return sogel_window.height;
+}
+
+SOGEL_DEF const SogelKeyboard *sogel_get_keyboard(void) {
+  return &sogel_keyboard;
+}
+
+SOGEL_DEF const SogelMouse *sogel_get_mouse(void) {
+  return &sogel_mouse;
+}
+
+SOGEL_DEF const SogelWindow *sogel_get_window(void) {
+  return &sogel_window;
+}
+
+SOGEL_DEF bool sogel_is_focused(void) {
+  return sogel_window.focused;
+}
+
+SOGEL_DEF bool sogel_is_resized(void) {
+  return sogel_window.resized;
 }
 
 SOGEL_DEF void sogel_hide_cursor(void) {
@@ -1029,32 +1138,32 @@ SOGEL_DEF void sogel_set_color(SogelColor fg, SogelColor bg) {
 }
 
 SOGEL_DEF void sogel_clear(void) {
-  for (size_t i = 0; i < (size_t)sogel_width * sogel_height; i++) {
+  for (size_t i = 0; i < (size_t)sogel_window.width * sogel_window.height; i++) {
     sogel_buffer[i] = (SogelCell){' ', SOGEL_DEFAULT, sogel_clear_color};
   }
 
-  SOGEL_LOG_TRACE("Buffer cleared (%ux%u)", sogel_width, sogel_height);
+  SOGEL_LOG_TRACE("Buffer cleared (%ux%u)", sogel_window.width, sogel_window.height);
 }
 
 SOGEL_DEF SogelCell *sogel_at(uint16_t x, uint16_t y) {
-  SOGEL_ASSERT(x < sogel_width && y < sogel_height, "Coordinates out of bounds");
-  return &sogel_buffer[(size_t)y * sogel_width + x];
+  SOGEL_ASSERT(x < sogel_window.width && y < sogel_window.height, "Coordinates out of bounds");
+  return &sogel_buffer[(size_t)y * sogel_window.width + x];
 }
 
 SOGEL_DEF void sogel_draw_char(int32_t x, int32_t y, char ch) {
-  if (x >= 0 && y >= 0 && x < sogel_width && y < sogel_height) {
+  if (x >= 0 && y >= 0 && x < sogel_window.width && y < sogel_window.height) {
     *sogel_at(x, y) = (SogelCell){ch, sogel_fg, sogel_bg};
   }
 }
 
 SOGEL_DEF void sogel_draw_text(int32_t x, int32_t y, const char *text, size_t len) {
-  if (x >= sogel_width || y < 0 || y >= sogel_height) {
+  if (x >= sogel_window.width || y < 0 || y >= sogel_window.height) {
     return;
   }
 
   SogelCell *row = sogel_at(0, y);
 
-  for (size_t i = 0; i < len && x < sogel_width && text[i] != '\0'; i++, x++) {
+  for (size_t i = 0; i < len && x < sogel_window.width && text[i] != '\0'; i++, x++) {
     if (x >= 0) {
       row[x] = (SogelCell){text[i], sogel_fg, sogel_bg};
     }
@@ -1174,17 +1283,17 @@ static void sogel_terminal_emit_rgb(int channel, SogelColor color) {
 
 SOGEL_DEF void sogel_render(void) {
 #if SOGEL_BACKEND == SOGEL_BACKEND_TERMINAL
-  SOGEL_LOG_DEBUG("Rendering frame (%ux%u)", sogel_width, sogel_height);
+  SOGEL_LOG_DEBUG("Rendering frame (%ux%u)", sogel_window.width, sogel_window.height);
 
   SogelColor fg = SOGEL_DEFAULT;
   SogelColor bg = SOGEL_DEFAULT;
 
   fputs(SOGEL_ANSI_HOME, stdout);
 
-  for (uint16_t y = 0; y < sogel_height; y++) {
+  for (uint16_t y = 0; y < sogel_window.height; y++) {
     const SogelCell *row = sogel_at(0, y);
 
-    for (uint16_t x = 0; x < sogel_width; x++) {
+    for (uint16_t x = 0; x < sogel_window.width; x++) {
       if (row[x].fg.value != fg.value) {
         fg = row[x].fg;
         sogel_terminal_emit_rgb(38, fg);
@@ -1204,7 +1313,7 @@ SOGEL_DEF void sogel_render(void) {
       fputc(row[x].ch, stdout);
     }
 
-    if (y + 1 < sogel_height) {
+    if (y + 1 < sogel_window.height) {
       fputc('\n', stdout);
     }
   }
@@ -1239,12 +1348,17 @@ SOGEL_DEF bool sogel_timer_elapsed(SogelTimer *t) {
 }
 
 SOGEL_DEF void sogel_poll_events(void) {
-  sogel_mouse_pressed  = 0;
-  sogel_mouse_released = 0;
-  sogel_mouse_scroll   = 0;
+  sogel_window.resized = false;
+  sogel_mouse.pressed  = 0;
+  sogel_mouse.released = 0;
+  sogel_mouse.scroll   = 0;
 
-  memcpy(sogel_keys_prev, sogel_keys_curr, sizeof(sogel_keys_prev));
-  memset(sogel_keys_curr, 0, sizeof(sogel_keys_curr));
+  for (size_t i = 0; i < SOGEL_MAX_KEY; i++) {
+    sogel_keyboard.keys[i].pressed  = false;
+    sogel_keyboard.keys[i].released = false;
+  }
+
+  memset(sogel_terminal_keys, 0, sizeof(sogel_terminal_keys));
 
   if (sogel_terminal_resized) {
     uint64_t now = sogel_get_time_ms();
@@ -1288,7 +1402,7 @@ SOGEL_DEF void sogel_poll_events(void) {
     sogel_escape_len = 0;
   }
 
-  sogel_generate_key_up_events();
+  sogel_terminal_generate_key_up_events();
 #else
 #error "sogel_poll_events not implemented"
 #endif
@@ -1316,32 +1430,33 @@ SOGEL_DEF bool sogel_push_user_event(uint32_t code, void *data1, void *data2) {
   e.user.data1 = data1;
   e.user.data2 = data2;
 
-  return sogel_push_event(&e);
+  return sogel_process_event(&e);
 }
 
 SOGEL_DEF bool sogel_is_key_down(uint16_t key) {
   SOGEL_ASSERT(key < SOGEL_MAX_KEY, "Key code out of valid range");
-  return (key < SOGEL_MAX_KEY) ? sogel_keys_curr[key] : false;
+  if (key >= SOGEL_MAX_KEY) return false;
+  return sogel_keyboard.keys[key].down;
 }
 
 SOGEL_DEF bool sogel_is_key_pressed(uint16_t key) {
   SOGEL_ASSERT(key < SOGEL_MAX_KEY, "Key code out of valid range");
   if (key >= SOGEL_MAX_KEY) return false;
-  return sogel_keys_curr[key] && !sogel_keys_prev[key];
+  return sogel_keyboard.keys[key].pressed;
 }
 
 SOGEL_DEF bool sogel_is_key_released(uint16_t key) {
   SOGEL_ASSERT(key < SOGEL_MAX_KEY, "Key code out of valid range");
   if (key >= SOGEL_MAX_KEY) return false;
-  return !sogel_keys_curr[key] && sogel_keys_prev[key];
+  return sogel_keyboard.keys[key].released;
 }
 
 SOGEL_DEF int16_t sogel_get_mouse_x(void) {
-  return sogel_mouse_x;
+  return sogel_mouse.x;
 }
 
 SOGEL_DEF int16_t sogel_get_mouse_y(void) {
-  return sogel_mouse_y;
+  return sogel_mouse.y;
 }
 
 SOGEL_DEF bool sogel_is_mouse_down(uint8_t button) {
@@ -1349,23 +1464,23 @@ SOGEL_DEF bool sogel_is_mouse_down(uint8_t button) {
 }
 
 SOGEL_DEF bool sogel_is_mouse_pressed(uint8_t button) {
-  return (sogel_mouse_pressed & button) != 0;
+  return (sogel_mouse.pressed & button) != 0;
 }
 
 SOGEL_DEF bool sogel_is_mouse_released(uint8_t button) {
-  return (sogel_mouse_released & button) != 0;
+  return (sogel_mouse.released & button) != 0;
 }
 
 SOGEL_DEF int8_t sogel_get_mouse_scroll(void) {
-  return sogel_mouse_scroll;
+  return sogel_mouse.scroll;
 }
 
 SOGEL_DEF bool sogel_is_mouse_down_any(uint8_t mask) {
-  return (sogel_mouse_buttons & mask) != 0;
+  return (sogel_mouse.down & mask) != 0;
 }
 
 SOGEL_DEF bool sogel_is_mouse_down_all(uint8_t mask) {
-  return (sogel_mouse_buttons & mask) == mask;
+  return (sogel_mouse.down & mask) == mask;
 }
 
 SOGEL_DEF SogelColor sogel_color(uint32_t color) {
