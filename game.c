@@ -253,7 +253,9 @@ void draw_ball(Object *obj, uint64_t delta_ms) {
   (void)delta_ms;
   Ball *this = (Ball *)obj;
 
+  sogel_set_color(SOGEL_YELLOW, SOGEL_DEFAULT);
   sogel_draw_char(this->coords.x, this->coords.y, 'O');
+  sogel_set_color(SOGEL_DEFAULT, SOGEL_DEFAULT);
 }
 
 static Ball ball = {
@@ -301,8 +303,6 @@ typedef struct Trail {
 typedef struct MouseBrush {
   Object     header;
   char       brush;
-  char      *fade_chars;
-  uint8_t    num_fade_chars;
 
   Trail trail[TRAIL_CAPACITY];
 
@@ -346,7 +346,19 @@ void draw_mouse_brush(Object *obj, uint64_t delta_ms) {
   uint64_t now   = sogel_get_time_ms();
   uint16_t start = (this->trail_head + TRAIL_CAPACITY - this->trail_count) % TRAIL_CAPACITY;
 
-  uint32_t trail_lifetime_ms = 700;
+  static const struct {
+    char     ch;
+    uint32_t color;
+  } fade[] = {
+    {'#', 0xBFFFFF},
+    {'%', 0x45E6FF},
+    {'*', 0x439AFF},
+    {'+', 0x7966F5},
+    {':', 0x9251BF},
+    {'.', 0x653F80},
+  };
+
+  const uint32_t trail_lifetime_ms = 700;
 
   for (uint16_t i = 0; i < this->trail_count; i++) {
     uint16_t idx = (start + i) % TRAIL_CAPACITY;
@@ -358,22 +370,24 @@ void draw_mouse_brush(Object *obj, uint64_t delta_ms) {
       continue;
     }
 
-    uint8_t char_idx = (uint8_t)((age * (this->num_fade_chars - 1)) / trail_lifetime_ms);
-    sogel_draw_char(x, y, this->fade_chars[char_idx]);
+    size_t step = age * (sizeof(fade) / sizeof(fade[0])) / trail_lifetime_ms;
+    sogel_set_color(sogel_color(fade[step].color), SOGEL_DEFAULT);
+    sogel_draw_char(x, y, fade[step].ch);
   }
 
   if (sogel_is_mouse_down(SOGEL_MOUSE_LEFT)) {
+    sogel_set_color(SOGEL_WHITE, SOGEL_BLUE);
     sogel_draw_char(sogel_get_mouse_x(), sogel_get_mouse_y(), this->brush);
   }
+
+  sogel_set_color(SOGEL_DEFAULT, SOGEL_DEFAULT);
 }
 
 static MouseBrush mouse_brush = {
-  .header         = {.draw = draw_mouse_brush, .update = update_mouse_brush},
-  .brush          = '#',
-  .fade_chars     = "#%*+:. ",
-  .num_fade_chars = 7,
-  .trail_head     = 0,
-  .trail_count    = 0,
+  .header      = {.draw = draw_mouse_brush, .update = update_mouse_brush},
+  .brush       = '#',
+  .trail_head  = 0,
+  .trail_count = 0,
 };
 
 // ==============================
