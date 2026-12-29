@@ -449,8 +449,7 @@ int main(void) {
   sogel_add_object(&fps_overlay.header);
 
   while (run) {
-    sogel_clear();
-    sogel_poll_events();
+    sogel_begin_frame();
 
     SogelEvent e;
 
@@ -478,9 +477,7 @@ int main(void) {
 
     sogel_update();
     sogel_draw();
-    sogel_render();
-
-    sogel_sleep_us(sogel_get_frame_delay_us());
+    sogel_end_frame();
   }
 
   sogel_deinit();

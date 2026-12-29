@@ -350,6 +350,8 @@ SOGEL_DEF void       sogel_draw_textf(uint16_t x, uint16_t y, const char *fmt, .
 // Object management
 SOGEL_DEF void       sogel_add_object(Object *obj);
 // Game loop
+SOGEL_DEF void       sogel_begin_frame(void);
+SOGEL_DEF void       sogel_end_frame(void);
 SOGEL_DEF void       sogel_update(void);
 SOGEL_DEF void       sogel_draw(void);
 SOGEL_DEF uint64_t   sogel_get_time_ms(void);
@@ -433,6 +435,9 @@ static SogelEvent sogel_events[SOGEL_MAX_EVENTS];
 static uint16_t   sogel_event_head = 0;
 static uint16_t   sogel_event_tail = 0;
 
+static uint64_t sogel_get_time_us(void);
+
+static uint64_t sogel_frame_start_us = 0;
 static uint64_t sogel_last_tick      = 0;
 static uint64_t sogel_frame_delta_ms = 0;
 
@@ -920,6 +925,7 @@ SOGEL_DEF void sogel_deinit(void) {
   sogel_mouse_x       = 0;
   sogel_mouse_y       = 0;
 
+  sogel_frame_start_us = 0;
   sogel_frame_delta_ms = 0;
 
   SOGEL_LOG_DEBUG("Deinit complete");
@@ -1055,10 +1061,33 @@ SOGEL_DEF void sogel_add_object(Object *obj) {
   }
 }
 
+static void sogel_update_delta(uint64_t now_ms) {
+  sogel_frame_delta_ms = now_ms - sogel_last_tick;
+  sogel_last_tick      = now_ms;
+}
+
+SOGEL_DEF void sogel_begin_frame(void) {
+  sogel_frame_start_us = sogel_get_time_us();
+  sogel_update_delta(sogel_frame_start_us / 1000);
+  sogel_poll_events();
+  sogel_clear();
+}
+
+SOGEL_DEF void sogel_end_frame(void) {
+  sogel_render();
+
+  uint64_t elapsed = sogel_get_time_us() - sogel_frame_start_us;
+  sogel_frame_start_us = 0;
+
+  if (elapsed < sogel_frame_delay_us) {
+    sogel_sleep_us(sogel_frame_delay_us - elapsed);
+  }
+}
+
 SOGEL_DEF void sogel_update(void) {
-  uint64_t now         = sogel_get_time_ms();
-  sogel_frame_delta_ms = now - sogel_last_tick;
-  sogel_last_tick      = now;
+  if (!sogel_frame_start_us) {
+    sogel_update_delta(sogel_get_time_ms());
+  }
 
   for (size_t i = 0; i < sogel_objects_count; i++) {
     Object *obj = sogel_objects[i];
