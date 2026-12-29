@@ -484,7 +484,6 @@ static void sogel_resize_buffer(uint16_t width, uint16_t height) {
 
   sogel_buffer      = new_buffer;
   sogel_buffer_size = new_size;
-  sogel_clear();
 }
 
 static bool sogel_update_terminal_size(void) {
@@ -639,7 +638,6 @@ static void sogel_generate_key_up_events(void) {
 
 SOGEL_DEF void sogel_init(uint32_t fps) {
   sogel_set_fps(fps);
-  /* sogel_set_size(width, height); */
   SOGEL_LOG_INFO("Sogel initialising (backend %d)", SOGEL_BACKEND);
 
 #if SOGEL_BACKEND == SOGEL_BACKEND_TERMINAL
