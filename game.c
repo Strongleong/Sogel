@@ -298,7 +298,6 @@ typedef struct Trail {
 
 typedef struct MouseBrush {
   Object     header;
-  TermCoords coords;
   char       brush;
   char      *fade_chars;
   uint8_t    num_fade_chars;
@@ -378,7 +377,6 @@ static MouseBrush mouse_brush = {
 
 typedef struct FpsOverlay {
   Object     header;
-  TermCoords coords;
   uint64_t   accum_ms;
   uint32_t   frame_count;
   uint32_t   fps;
@@ -404,10 +402,6 @@ static FpsOverlay fps_overlay = {
   .header = {
     .draw   = draw_fps_overlay,
     .update = NULL,
-  },
-  .coords = {
-    .x = 0,
-    .y = 0,
   },
   .accum_ms    = 0,
   .frame_count = 0,
