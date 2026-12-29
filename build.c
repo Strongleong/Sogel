@@ -4787,7 +4787,10 @@ int main(int argc, char **argv) {
     return build_end(&options, false);
   }
 
-  bool ok = build_file(&options, "game.c");
+  bool ok = true;
+
+  ok &= build_file(&options, "game.c");
+  ok &= build_children(&options, "games");
 
   if (ok) {
     /* CHANGEME: add project-specific steps after a successful build. */
