@@ -491,7 +491,7 @@ static bool sogel_update_terminal_size(void) {
 #ifdef SOGEL_PLATFORM_UNIX
   struct winsize ws;
 
-  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
+  if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1 || ws.ws_col == 0 || ws.ws_row == 0) {
     return false;
   }
 
