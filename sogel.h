@@ -201,7 +201,7 @@
 #define SOGEL_LOG(level, ...) LOGCIE_LOG_MOD("SOGEL", level, __VA_ARGS__)
 #endif
 #else
-#define SOGEL_LOG(level, ...) (void *)0
+#define SOGEL_LOG(level, ...)
 #endif
 #endif
 
@@ -213,11 +213,17 @@
 #define SOGEL_LOG_ERROR(...)   SOGEL_LOG(ERROR, __VA_ARGS__)
 #define SOGEL_LOG_FATAL(...)   SOGEL_LOG(FATAL, __VA_ARGS__)
 
+#ifdef LOGCIE
+#define SOGEL_ASSERT_LOG(...) SOGEL_LOG_FATAL(__VA_ARGS__)
+#else
+#define SOGEL_ASSERT_LOG(...) fprintf(stderr, __VA_ARGS__)
+#endif
+
 #ifndef SOGEL_ASSERT
 #define SOGEL_ASSERT(cond, msg, ...)                             \
   do {                                                           \
     if (!(cond)) {                                               \
-      SOGEL_LOG_FATAL("Assertion failed: " #msg, ##__VA_ARGS__); \
+      SOGEL_ASSERT_LOG("Assertion failed: " #msg, ##__VA_ARGS__); \
       sogel_deinit();                                            \
       abort();                                                   \
     }                                                            \
@@ -480,7 +486,7 @@ static struct sigaction sogel_orig_sigwinch = {0};
 static volatile sig_atomic_t sogel_terminal_resized = 0;
 static uint64_t              sogel_last_resize_ms   = 0;
 
-static const char *sogel_event_name(SogelEventType type) {
+static inline const char *sogel_event_name(SogelEventType type) {
   static const char *names[] = {
     [SOGEL_EVENT_NONE]         = "NONE",
     [SOGEL_EVENT_QUIT]         = "QUIT",
