@@ -222,11 +222,14 @@ typedef union SogelColor {
 } SogelColor;
 
 struct Object {
-  uint16_t        x;
-  uint16_t        y;
   ObjectUpdateFn *update;
   ObjectDrawFn   *draw;
 };
+
+typedef struct TermCoords {
+  uint16_t x;
+  uint16_t y;
+} TermCoords;
 
 typedef struct SogelTimer {
   uint32_t interval_ms;

@@ -40,6 +40,7 @@ void setup_logcie(void) {
 
 typedef struct ManHello {
   Object     header;
+  TermCoords coords;
   int        state;
   SogelTimer anim_timer;
 } ManHello;
@@ -48,20 +49,20 @@ void update_man_hello(Object *obj, uint64_t delta_ms) {
   ManHello *this = (ManHello *)obj;
   (void)delta_ms;
 
-  if (sogel_is_key_down(SOGEL_KEY_LEFT) && this->header.x > 0) {
-    this->header.x--;
+  if (sogel_is_key_down(SOGEL_KEY_LEFT) && this->coords.x > 0) {
+    this->coords.x--;
   }
 
-  if (sogel_is_key_down(SOGEL_KEY_RIGHT) && this->header.x < sogel_get_width() - 5) {
-    this->header.x++;
+  if (sogel_is_key_down(SOGEL_KEY_RIGHT) && this->coords.x < sogel_get_width() - 5) {
+    this->coords.x++;
   }
 
-  if (sogel_is_key_down(SOGEL_KEY_UP) && this->header.y > 0) {
-    this->header.y--;
+  if (sogel_is_key_down(SOGEL_KEY_UP) && this->coords.y > 0) {
+    this->coords.y--;
   }
 
-  if (sogel_is_key_down(SOGEL_KEY_DOWN) && this->header.y < sogel_get_height() - 5) {
-    this->header.y++;
+  if (sogel_is_key_down(SOGEL_KEY_DOWN) && this->coords.y < sogel_get_height() - 5) {
+    this->coords.y++;
   }
 }
 
@@ -97,16 +98,18 @@ void draw_man_hello(Object *obj, uint64_t delta_ms) {
   }
 
   for (uint8_t i = 0; i < 3; i++) {
-    sogel_draw_text(obj->x, obj->y + i, man[this->state][i], 5);
+    sogel_draw_text(this->coords.x, this->coords.y + i, man[this->state][i], 5);
   }
 }
 
 static ManHello man_hello = {
   .header = {
-    .x      = 30,
-    .y      = 2,
     .draw   = draw_man_hello,
     .update = update_man_hello,
+  },
+  .coords = {
+    .x = 30,
+    .y = 2,
   },
   .state      = 0,
   .anim_timer = {500, 0},
@@ -116,6 +119,7 @@ static ManHello man_hello = {
 
 typedef struct ScrollingText {
   Object      header;
+  TermCoords  coords;
   const char *text;
   uint16_t    width;
   uint16_t    offset;
@@ -140,18 +144,20 @@ void draw_scrolling_text(Object *obj, uint64_t delta_ms) {
 
   if (this->offset + copy_len > text_len) {
     copy_len = text_len - this->offset;
-    sogel_draw_text(obj->x + copy_len, obj->y, this->text, this->width - copy_len);
+    sogel_draw_text(this->coords.x + copy_len, this->coords.y, this->text, this->width - copy_len);
   }
 
-  sogel_draw_text(obj->x, obj->y, this->text + this->offset, copy_len);
+  sogel_draw_text(this->coords.x, this->coords.y, this->text + this->offset, copy_len);
 }
 
 static ScrollingText scrolling_text = {
   .header = {
-    .x      = 10,
-    .y      = 10,
     .draw   = draw_scrolling_text,
     .update = NULL,
+  },
+  .coords = {
+    .x = 10,
+    .y = 10,
   },
   .text         = "THIS TEXT TOO LONG SO IT SCROLLS EVERY 0.2 SECONDS PER CHAR   ",
   .width        = 25,
@@ -163,6 +169,7 @@ static ScrollingText scrolling_text = {
 
 typedef struct Counter {
   Object      header;
+  TermCoords  coords;
   uint64_t    counter;
   const char *label;
   SogelTimer  inc_timer;
@@ -176,15 +183,17 @@ void draw_counter(Object *obj, uint64_t delta_ms) {
     this->counter++;
   }
 
-  sogel_draw_textf(obj->x, obj->y, "%s%" PRIu64, this->label, this->counter);
+  sogel_draw_textf(this->coords.x, this->coords.y, "%s%" PRIu64, this->label, this->counter);
 }
 
 static Counter counter = {
   .header = {
-    .x      = 15,
-    .y      = 16,
     .draw   = draw_counter,
     .update = NULL,
+  },
+  .coords = {
+    .x = 15,
+    .y = 16,
   },
   .counter   = 0,
   .label     = "1 second counter: ",
@@ -194,12 +203,13 @@ static Counter counter = {
 // ==============================
 
 typedef struct {
-  Object header;
-  float  x_sub;
-  float  y_sub;
-  float  speed_x;
-  float  speed_y;
-  bool   use_delta;
+  Object     header;
+  TermCoords coords;
+  float      x_sub;
+  float      y_sub;
+  float      speed_x;
+  float      speed_y;
+  bool       use_delta;
 } Ball;
 
 void update_ball(Object *obj, uint64_t delta_ms) {
@@ -231,8 +241,8 @@ void update_ball(Object *obj, uint64_t delta_ms) {
     this->speed_y = -this->speed_y;
   }
 
-  this->header.x = (uint16_t)this->x_sub;
-  this->header.y = (uint16_t)this->y_sub;
+  this->coords.x = (uint16_t)this->x_sub;
+  this->coords.y = (uint16_t)this->y_sub;
 
   if (sogel_is_key_pressed(SOGEL_KEY_SPACE)) {
     this->use_delta = !this->use_delta;
@@ -241,16 +251,19 @@ void update_ball(Object *obj, uint64_t delta_ms) {
 
 void draw_ball(Object *obj, uint64_t delta_ms) {
   (void)delta_ms;
+  Ball *this = (Ball *)obj;
 
-  sogel_draw_char(obj->x, obj->y, 'O');
+  sogel_draw_char(this->coords.x, this->coords.y, 'O');
 }
 
 static Ball ball = {
   .header = {
-    .x      = 10,
-    .y      = 10,
     .update = update_ball,
     .draw   = draw_ball,
+  },
+  .coords = {
+    .x = 10,
+    .y = 10,
   },
   .x_sub     = 10.0f,
   .y_sub     = 10.0f,
@@ -263,15 +276,14 @@ static Ball ball = {
 
 void draw_help_text(Object *obj, uint64_t delta_ms) {
   (void)delta_ms;
+  (void) obj;
   const char *text =
     "Press <ESC> to quit. Use <UP>, <DOWN>, <LEFT> and <RIGHT> keys to control the waving man. "
     "(press <SPACE> to flip) Ball uses delta: ";
-  sogel_draw_textf(obj->x, obj->y, "%s%s", text, ball.use_delta ? "yes" : "no");
+  sogel_draw_textf(0, 0, "%s%s", text, ball.use_delta ? "yes" : "no");
 }
 
 static Object help_text = {
-  .x      = 0,
-  .y      = 0,
   .draw   = draw_help_text,
   .update = NULL,
 };
@@ -285,10 +297,11 @@ typedef struct Trail {
 } Trail;
 
 typedef struct MouseBrush {
-  Object  header;
-  char    brush;
-  char   *fade_chars;
-  uint8_t num_fade_chars;
+  Object     header;
+  TermCoords coords;
+  char       brush;
+  char      *fade_chars;
+  uint8_t    num_fade_chars;
 
   Trail trail[8];
 
@@ -364,10 +377,11 @@ static MouseBrush mouse_brush = {
 // ==============================
 
 typedef struct FpsOverlay {
-  Object   header;
-  uint64_t accum_ms;
-  uint32_t frame_count;
-  uint32_t fps;
+  Object     header;
+  TermCoords coords;
+  uint64_t   accum_ms;
+  uint32_t   frame_count;
+  uint32_t   fps;
 } FpsOverlay;
 
 void draw_fps_overlay(Object *obj, uint64_t delta_ms) {
@@ -388,10 +402,12 @@ void draw_fps_overlay(Object *obj, uint64_t delta_ms) {
 
 static FpsOverlay fps_overlay = {
   .header = {
-    .x      = 0,
-    .y      = 0,
     .draw   = draw_fps_overlay,
     .update = NULL,
+  },
+  .coords = {
+    .x = 0,
+    .y = 0,
   },
   .accum_ms    = 0,
   .frame_count = 0,
@@ -399,7 +415,6 @@ static FpsOverlay fps_overlay = {
 };
 
 // ==============================
-
 
 static bool run = true;
 
