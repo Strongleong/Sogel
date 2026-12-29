@@ -17,7 +17,7 @@
 
 #if defined(__linux__) || defined(__unix__) || defined(__APPLE__)
 #define SOGEL_PLATFORM_UNIX
-#include <sys/time.h>
+#include <time.h>
 #include <unistd.h>
 #elif defined(_WIN32)
 #error "Windows is not supported for now"
@@ -1083,23 +1083,28 @@ SOGEL_DEF void sogel_draw(void) {
 
 // Platform-specific
 
+static uint64_t sogel_get_time_us(void) {
+  struct timespec ts;
+  int rc = clock_gettime(CLOCK_MONOTONIC, &ts);
+  SOGEL_ASSERT(rc == 0, "clock_gettime failed");
+
+  return (uint64_t)ts.tv_sec * UINT64_C(1000000) + (uint64_t)ts.tv_nsec / 1000;
+}
+
 SOGEL_DEF uint64_t sogel_get_time_ms(void) {
-#ifdef SOGEL_PLATFORM_UNIX
-  struct timeval tv;
-  gettimeofday(&tv, NULL);
-  uint64_t ms = (uint64_t)(tv.tv_sec) * UINT64_C(1000) +
-                (uint64_t)(tv.tv_usec) / UINT64_C(1000);
-  SOGEL_LOG_TRACE("Current time: %lu ms", ms);
-  return ms;
-#else
-#error "sogel_get_time_ms" is not implemented for your system yet
-#endif
+  return sogel_get_time_us() / 1000;
 }
 
 SOGEL_DEF void sogel_sleep_us(uint64_t microseconds) {
   SOGEL_LOG_TRACE("Sleeping for %lu us", microseconds);
 #ifdef SOGEL_PLATFORM_UNIX
-  usleep(microseconds);
+  struct timespec delay = {
+    .tv_sec  = (time_t)(microseconds / 1000000),
+    .tv_nsec = (long)(microseconds % 1000000) * 1000,
+  };
+
+  while (nanosleep(&delay, &delay) == -1 && errno == EINTR) {
+  }
 #else
 #error "sogel_sleep_us" is not implemented for your system yet
 #endif
@@ -1156,14 +1161,22 @@ SOGEL_DEF void sogel_render(void) {
 }
 
 SOGEL_DEF bool sogel_timer_elapsed(SogelTimer *t) {
-  uint64_t now_ms = sogel_get_time_ms();
+  uint64_t now = sogel_get_time_ms();
 
-  if (now_ms - t->last_time >= t->interval_ms) {
-    t->last_time = now_ms;
+  if (t->last_time == 0 || t->interval_ms == 0) {
+    t->last_time = now;
     return true;
   }
 
-  return false;
+  uint64_t elapsed = now - t->last_time;
+
+  if (elapsed < t->interval_ms) {
+    return false;
+  }
+
+  // Skip missed ticks but keep the fractional interval.
+  t->last_time = now - elapsed % t->interval_ms;
+  return true;
 }
 
 SOGEL_DEF void sogel_poll_events(void) {
