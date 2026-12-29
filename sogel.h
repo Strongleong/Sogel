@@ -189,7 +189,6 @@
   do {                                                           \
     if (!(cond)) {                                               \
       SOGEL_LOG_FATAL("Assertion failed: " #msg, ##__VA_ARGS__); \
-      sogel_show_cursor();                                       \
       sogel_deinit();                                            \
       abort();                                                   \
     }                                                            \
@@ -379,8 +378,11 @@ static uint64_t sogel_frame_delta_ms = 0;
 static TermState sogel_orig_termios;
 static bool      sogel_termios_saved = false;
 
-static volatile bool sogel_terminal_resized = false;
-static uint64_t      sogel_last_resize_ms   = 0;
+static int              sogel_orig_flags;
+static struct sigaction sogel_orig_sigwinch;
+
+static volatile sig_atomic_t sogel_terminal_resized = 0;
+static uint64_t              sogel_last_resize_ms   = 0;
 
 static const char *sogel_event_name(SogelEventType type) {
   static const char *names[] = {
@@ -406,16 +408,19 @@ static const char *sogel_event_name(SogelEventType type) {
 
 static void sogel_terminal_restore(void) {
 #if SOGEL_BACKEND == SOGEL_BACKEND_TERMINAL && defined(SOGEL_PLATFORM_UNIX)
-  if (sogel_termios_saved) {
-    tcsetattr(STDIN_FILENO, TCSANOW, &sogel_orig_termios);
+  if (!sogel_termios_saved) {
+    return;
   }
+
+  sigaction(SIGWINCH, &sogel_orig_sigwinch, NULL);
+  fcntl(STDIN_FILENO, F_SETFL, sogel_orig_flags);
+  tcsetattr(STDIN_FILENO, TCSANOW, &sogel_orig_termios);
+  sogel_termios_saved = false;
 
   printf(SOGEL_ANSI_MOUSE_TRACK_OFF);
   printf(SOGEL_ANSI_SGR_OFF);
+  printf(SOGEL_ANSI_CURSOR_SHOW);
   fflush(stdout);
-
-  free(sogel_buffer);
-  sogel_buffer = NULL;
 #else
 #error "sogel_terminal_restore" is not supported on your platform yet
 #endif
@@ -426,8 +431,22 @@ static void sogel_terminal_enable_raw(void) {
   if (!sogel_termios_saved) {
     int32_t rc = tcgetattr(STDIN_FILENO, &sogel_orig_termios);
     SOGEL_ASSERT(rc == 0, "tcgetattr failed – cannot save terminal settings");
+
+    sogel_orig_flags = fcntl(STDIN_FILENO, F_GETFL, 0);
+    SOGEL_ASSERT(sogel_orig_flags != -1, "fcntl F_GETFL failed");
+
+    rc = sigaction(SIGWINCH, NULL, &sogel_orig_sigwinch);
+    SOGEL_ASSERT(rc == 0, "Failed to save SIGWINCH handler");
+
+    static bool registered = false;
+
+    if (!registered) {
+      rc = atexit(sogel_terminal_restore);
+      SOGEL_ASSERT(rc == 0, "Failed to register terminal cleanup");
+      registered = true;
+    }
+
     sogel_termios_saved = true;
-    atexit(sogel_terminal_restore);
     SOGEL_LOG_DEBUG("Terminal settings are saved");
 
     printf(SOGEL_ANSI_MOUSE_TRACK_ON);
@@ -439,11 +458,10 @@ static void sogel_terminal_enable_raw(void) {
   raw.c_lflag &= ~(ICANON | ECHO);
 
   int32_t rc = tcsetattr(STDIN_FILENO, TCSANOW, &raw);
-  SOGEL_ASSERT(rc == 0, "tcgetattr failed – cannot save terminal settings");
+  SOGEL_ASSERT(rc == 0, "tcsetattr failed");
 
-  int32_t flags = fcntl(STDIN_FILENO, F_GETFL, 0);
-  SOGEL_ASSERT(flags != -1, "fcntl F_GETFL failed");
-  fcntl(STDIN_FILENO, F_SETFL, flags | O_NONBLOCK);
+  rc = fcntl(STDIN_FILENO, F_SETFL, sogel_orig_flags | O_NONBLOCK);
+  SOGEL_ASSERT(rc == 0, "fcntl F_SETFL failed");
 
   SOGEL_LOG_DEBUG("Raw input mode enabled");
 #else
@@ -642,11 +660,19 @@ SOGEL_DEF void sogel_init(uint32_t fps) {
 
 #if SOGEL_BACKEND == SOGEL_BACKEND_TERMINAL
   sogel_clear_term();
-  sogel_hide_cursor();
 
 #ifdef SOGEL_PLATFORM_UNIX
   sogel_terminal_enable_raw();
-  signal(SIGWINCH, sogel_sigwinch_handler);
+  sogel_hide_cursor();
+
+  struct sigaction action = {0};
+  action.sa_handler = sogel_sigwinch_handler;
+  action.sa_flags   = SA_RESTART;
+  sigemptyset(&action.sa_mask);
+
+  int rc = sigaction(SIGWINCH, &action, NULL);
+  SOGEL_ASSERT(rc == 0, "Failed to install SIGWINCH handler");
+
   if (!sogel_update_terminal_size()) {
     sogel_set_size(sogel_width, sogel_height);
   }
@@ -662,12 +688,27 @@ SOGEL_DEF void sogel_init(uint32_t fps) {
 SOGEL_DEF void sogel_deinit(void) {
   SOGEL_LOG_INFO("Sogel shutting down");
 
-#ifdef SOGEL_PLATFORM_UNIX
+#if SOGEL_BACKEND == SOGEL_BACKEND_TERMINAL && defined(SOGEL_PLATFORM_UNIX)
   sogel_terminal_restore();
+  sogel_terminal_resized = 0;
+  sogel_last_resize_ms   = 0;
 #endif
 
   free(sogel_buffer);
-  sogel_buffer = NULL;
+  sogel_buffer      = NULL;
+  sogel_buffer_size = 0;
+
+  sogel_objects_count = 0;
+  sogel_event_head    = 0;
+  sogel_event_tail    = 0;
+
+  memset(sogel_keys_curr, 0, sizeof(sogel_keys_curr));
+  memset(sogel_keys_prev, 0, sizeof(sogel_keys_prev));
+  sogel_mouse_buttons = 0;
+  sogel_mouse_x       = 0;
+  sogel_mouse_y       = 0;
+
+  sogel_frame_delta_ms = 0;
 
   SOGEL_LOG_DEBUG("Deinit complete");
 }

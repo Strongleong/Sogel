@@ -466,9 +466,7 @@ int main(void) {
     sogel_sleep_us(sogel_get_frame_delay_us());
   }
 
-  sogel_show_cursor();
   sogel_deinit();
-
   logcie_flush();
 
   if (log_file) {
