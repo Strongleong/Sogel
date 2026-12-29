@@ -3,6 +3,7 @@
 
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define SOGEL_VERSION_MAJOR         0
@@ -201,6 +202,12 @@ typedef struct Object Object;
 typedef void(ObjectUpdateFn)(Object *obj, uint64_t delta_ms);
 typedef void(ObjectDrawFn)(Object *obj, uint64_t delta_ms);
 
+typedef struct SogelCell {
+  char    ch;
+  uint8_t fg;
+  uint8_t bg;
+} SogelCell;
+
 // ARGB
 typedef union SogelColor {
   uint32_t value;
@@ -288,7 +295,10 @@ SOGEL_DEF void       sogel_clear(void);
 SOGEL_DEF void       sogel_set_color();
 // Drawing buffer
 SOGEL_DEF void       sogel_clear_term(void);
-SOGEL_DEF char      *sogel_at(uint16_t x, uint16_t y);
+SOGEL_DEF SogelCell *sogel_at(uint16_t x, uint16_t y);
+SOGEL_DEF void       sogel_draw_char(uint16_t x, uint16_t y, char ch);
+SOGEL_DEF void       sogel_draw_text(uint16_t x, uint16_t y, const char *text, size_t len);
+SOGEL_DEF void       sogel_draw_textf(uint16_t x, uint16_t y, const char *fmt, ...);
 // Object management
 SOGEL_DEF void       sogel_add_object(Object *obj);
 // Game loop
@@ -317,6 +327,7 @@ SOGEL_DEF SogelColor sogel_color(uint32_t color);
 #ifdef SOGEL_IMPLEMENTATION
 
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -337,12 +348,6 @@ static uint16_t sogel_width          = 80;
 static uint16_t sogel_height         = 24;
 static uint32_t sogel_fps            = 60;
 static uint64_t sogel_frame_delay_us = 16667;
-
-typedef struct SogelCell {
-  char    ch;
-  uint8_t fg;
-  uint8_t bg;
-} SogelCell;
 
 static SogelCell *sogel_buffer      = NULL;
 static size_t     sogel_buffer_size = 0;
@@ -738,9 +743,41 @@ SOGEL_DEF void sogel_clear(void) {
   SOGEL_LOG_TRACE("Buffer cleared (%ux%u)", sogel_width, sogel_height);
 }
 
-SOGEL_DEF char *sogel_at(uint16_t x, uint16_t y) {
+SOGEL_DEF SogelCell *sogel_at(uint16_t x, uint16_t y) {
   SOGEL_ASSERT(x < sogel_width && y < sogel_height, "Coordinates out of bounds");
-  return &sogel_buffer[y * sogel_width + x].ch;
+  return &sogel_buffer[(size_t)y * sogel_width + x];
+}
+
+SOGEL_DEF void sogel_draw_char(uint16_t x, uint16_t y, char ch) {
+  if (x < sogel_width && y < sogel_height) {
+    sogel_at(x, y)->ch = ch;
+  }
+}
+
+SOGEL_DEF void sogel_draw_text(uint16_t x, uint16_t y, const char *text, size_t len) {
+  if (x >= sogel_width || y >= sogel_height) {
+    return;
+  }
+
+  SogelCell *row = sogel_at(x, y);
+  size_t     max = sogel_width - x;
+
+  for (size_t i = 0; i < len && i < max && text[i] != '\0'; i++) {
+    row[i].ch = text[i];
+  }
+}
+
+SOGEL_DEF void sogel_draw_textf(uint16_t x, uint16_t y, const char *fmt, ...) {
+  char    buf[SOGEL_MAX_WIDTH + 1];
+  va_list args;
+
+  va_start(args, fmt);
+  int len = vsnprintf(buf, sizeof(buf), fmt, args);
+  va_end(args);
+
+  if (len > 0) {
+    sogel_draw_text(x, y, buf, (size_t)len);
+  }
 }
 
 SOGEL_DEF void sogel_add_object(Object *obj) {

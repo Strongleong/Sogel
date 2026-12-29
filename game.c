@@ -1,4 +1,5 @@
 #include <errno.h>  // IWYU pragma: keep
+#include <inttypes.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -95,8 +96,7 @@ void draw_man_hello(Object *obj, uint64_t delta_ms) {
   }
 
   for (uint8_t i = 0; i < 3; i++) {
-    memset(sogel_at(this->header.x, this->header.y + i), ' ', 5);
-    strncpy(sogel_at(this->header.x, this->header.y + i), man[this->state][i], 5);
+    sogel_draw_text(obj->x, obj->y + i, man[this->state][i], 5);
   }
 }
 
@@ -125,19 +125,24 @@ void draw_scrolling_text(Object *obj, uint64_t delta_ms) {
   ScrollingText *this = (ScrollingText *)obj;
   (void)delta_ms;
 
-  if (sogel_timer_elapsed(&this->scroll_timer)) {
-    this->offset = (this->offset + 1) % strlen(this->text);
+  size_t text_len = strlen(this->text);
+
+  if (text_len == 0) {
+    return;
   }
 
-  size_t text_len = strlen(this->text);
+  if (sogel_timer_elapsed(&this->scroll_timer)) {
+    this->offset = (this->offset + 1) % text_len;
+  }
+
   size_t copy_len = this->width;
 
   if (this->offset + copy_len > text_len) {
     copy_len = text_len - this->offset;
-    strncpy(sogel_at(this->header.x + copy_len, this->header.y), this->text, this->width - copy_len);
+    sogel_draw_text(obj->x + copy_len, obj->y, this->text, this->width - copy_len);
   }
 
-  strncpy(sogel_at(this->header.x, this->header.y), this->text + this->offset, copy_len);
+  sogel_draw_text(obj->x, obj->y, this->text + this->offset, copy_len);
 }
 
 static ScrollingText scrolling_text = {
@@ -170,8 +175,7 @@ void draw_counter(Object *obj, uint64_t delta_ms) {
     this->counter++;
   }
 
-  size_t len = strlen(this->label) + 10;  // 10 is max length for max UINT32 number
-  snprintf(sogel_at(obj->x, obj->y), len, "%s%zu", this->label, this->counter);
+  sogel_draw_textf(obj->x, obj->y, "%s%" PRIu64, this->label, this->counter);
 }
 
 static Counter counter = {
@@ -235,10 +239,9 @@ void update_ball(Object *obj, uint64_t delta_ms) {
 }
 
 void draw_ball(Object *obj, uint64_t delta_ms) {
-  Ball *this = (Ball *)obj;
   (void)delta_ms;
 
-  *sogel_at(this->header.x, this->header.y) = 'O';
+  sogel_draw_char(obj->x, obj->y, 'O');
 }
 
 static Ball ball = {
@@ -262,7 +265,7 @@ void draw_help_text(Object *obj, uint64_t delta_ms) {
   const char *text =
     "Press <ESC> to quit. Use <UP>, <DOWN>, <LEFT> and <RIGHT> keys to control the waving man. "
     "(press <SPACE> to flip) Ball uses delta: ";
-  snprintf(sogel_at(obj->x, obj->y), strlen(text) + 6, "%s%s", text, ball.use_delta ? "yes" : "no");
+  sogel_draw_textf(obj->x, obj->y, "%s%s", text, ball.use_delta ? "yes" : "no");
 }
 
 static Object help_text = {
@@ -338,11 +341,11 @@ void draw_mouse_brush(Object *obj, uint64_t delta_ms) {
     }
 
     uint8_t char_idx = (uint8_t)((age * (this->num_fade_chars - 1)) / trail_lifetime_ms);
-    *sogel_at(x, y)  = this->fade_chars[char_idx];
+    sogel_draw_char(x, y, this->fade_chars[char_idx]);
   }
 
   if (sogel_is_mouse_down(SOGEL_MOUSE_LEFT)) {
-    *sogel_at(sogel_get_mouse_x(), sogel_get_mouse_y()) = this->brush;
+    sogel_draw_char(sogel_get_mouse_x(), sogel_get_mouse_y(), this->brush);
   }
 }
 
@@ -378,19 +381,8 @@ void draw_fps_overlay(Object *obj, uint64_t delta_ms) {
     fps->accum_ms    = 0;
   }
 
-  char buf[64];
-  int  len = snprintf(buf, sizeof(buf), "FPS: %u  dt: %lu ms", fps->fps, delta_ms);
-
-  LOGCIE_DEBUG("FPS: %u, dt: %lu ms", fps->fps, delta_ms);
-
-  if (len > sogel_get_width()) {
-    len = sogel_get_width();
-  }
-
-  uint16_t x = 0;
-  uint16_t y = sogel_get_height() - 2;
-
-  memcpy(sogel_at(x, y), buf, len);
+  LOGCIE_DEBUG("FPS: %" PRIu32 ", dt: %" PRIu64 " ms", fps->fps, delta_ms);
+  sogel_draw_textf(0, sogel_get_height() - 2, "FPS: %" PRIu32 "  dt: %" PRIu64 " ms", fps->fps, delta_ms);
 }
 
 static FpsOverlay fps_overlay = {
