@@ -23,6 +23,45 @@ The sample game uses [logcie](https://github.com/Strongleong/logcie) for logging
 Run `./build` to compile the game and `./out/game` to start it.
 Run `./build test` with [Strum](https://github.com/Strongleong/Strum) on your `PATH` to check the frame rate calculation.
 
+## TODO
+
+### Rendering
+
+- [ ] Drawing primitives
+- [ ] ASCII sprites
+- [ ] Sprite transparency
+- [ ] Clipping regions
+- [ ] Unicode support
+- [ ] Terminal color capability detection
+- [ ] Pixel framebuffer
+
+### Input
+
+- [ ] Kitty keyboard protocol
+- [ ] Input action mapping
+- [ ] Gamepad support
+
+### Game loop
+
+- [ ] Fixed timestep updates
+- [ ] Uncapped FPS
+- [ ] Built-in FPS counter
+- [ ] Pause and resume
+- [ ] Object removal
+- [ ] Object visibility and enable flags
+
+### Platform
+
+- [ ] Terminal suspension and restoration
+- [ ] Windows terminal support
+- [ ] Graphical window backend
+
+### Other
+
+- [ ] Documentation
+- [ ] More examples
+- [ ] Expand test coverage
+
 ## Related projects
 
 - [logcie](https://github.com/Strongleong/logcie) — Single-header logging with custom sinks.
