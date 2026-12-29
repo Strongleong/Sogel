@@ -70,6 +70,8 @@
 #define SOGEL_ANSI_CURSOR_SHOW     "\033[?25h"
 #define SOGEL_ANSI_MOUSE_TRACK_ON  "\033[?1003h"
 #define SOGEL_ANSI_MOUSE_TRACK_OFF "\033[?1003l"
+#define SOGEL_ANSI_FOCUS_ON        "\033[?1004h"
+#define SOGEL_ANSI_FOCUS_OFF       "\033[?1004l"
 #define SOGEL_ANSI_SGR_ON          "\033[?1006h"
 #define SOGEL_ANSI_SGR_OFF         "\033[?1006l"
 #define SOGEL_ANSI_COLOR_RESET     "\033[39;49m"
@@ -88,6 +90,24 @@
 #define SOGEL_KEY_DOWN         257
 #define SOGEL_KEY_LEFT         258
 #define SOGEL_KEY_RIGHT        259
+#define SOGEL_KEY_HOME         260
+#define SOGEL_KEY_END          261
+#define SOGEL_KEY_INSERT       262
+#define SOGEL_KEY_DELETE       263
+#define SOGEL_KEY_PAGE_UP      264
+#define SOGEL_KEY_PAGE_DOWN    265
+#define SOGEL_KEY_F1           266
+#define SOGEL_KEY_F2           267
+#define SOGEL_KEY_F3           268
+#define SOGEL_KEY_F4           269
+#define SOGEL_KEY_F5           270
+#define SOGEL_KEY_F6           271
+#define SOGEL_KEY_F7           272
+#define SOGEL_KEY_F8           273
+#define SOGEL_KEY_F9           274
+#define SOGEL_KEY_F10          275
+#define SOGEL_KEY_F11          276
+#define SOGEL_KEY_F12          277
 #define SOGEL_KEY_ESC          27
 #define SOGEL_KEY_ENTER        '\n'
 #define SOGEL_KEY_BACKSPACE    8
@@ -162,6 +182,9 @@
 #define SOGEL_KEY_RIGHTBRACE   '}'
 #define SOGEL_KEY_PIPE         '|'
 #define SOGEL_KEY_TILDE        '~'
+#define SOGEL_MOD_SHIFT        (1u << 0)
+#define SOGEL_MOD_ALT          (1u << 1)
+#define SOGEL_MOD_CTRL         (1u << 2)
 #define SOGEL_MOUSE_LEFT       (1u << 0)
 #define SOGEL_MOUSE_MIDDLE     (1u << 1)
 #define SOGEL_MOUSE_RIGHT      (1u << 2)
@@ -267,11 +290,15 @@ typedef enum SogelEventType {
   SOGEL_EVENT_MOUSE_UP,
   SOGEL_EVENT_MOUSE_SCROLL,
 
+  SOGEL_EVENT_FOCUS_GAINED,
+  SOGEL_EVENT_FOCUS_LOST,
+
   SOGEL_EVENT_USER = 100,
 } SogelEventType;
 
 typedef struct SogelEvent {
   SogelEventType type;
+  uint8_t        modifiers;
 
   union {
     struct {
@@ -392,6 +419,12 @@ static uint8_t sogel_mouse_pressed  = 0;
 static uint8_t sogel_mouse_released = 0;
 static int8_t  sogel_mouse_scroll   = 0;
 
+static uint8_t  sogel_key_mods[SOGEL_MAX_KEY];
+static uint32_t sogel_codepoint;
+static uint32_t sogel_utf8_min;
+static uint8_t  sogel_utf8_left;
+static uint8_t  sogel_utf8_mods;
+
 static char     sogel_escape[32];
 static size_t   sogel_escape_len = 0;
 static uint64_t sogel_escape_ms  = 0;
@@ -424,6 +457,8 @@ static const char *sogel_event_name(SogelEventType type) {
     [SOGEL_EVENT_MOUSE_DOWN]   = "MOUSE_DOWN",
     [SOGEL_EVENT_MOUSE_UP]     = "MOUSE_UP",
     [SOGEL_EVENT_MOUSE_SCROLL] = "MOUSE_SCROLL",
+    [SOGEL_EVENT_FOCUS_GAINED] = "FOCUS_GAINED",
+    [SOGEL_EVENT_FOCUS_LOST]   = "FOCUS_LOST",
     [SOGEL_EVENT_USER]         = "USER",
   };
 
@@ -447,6 +482,7 @@ static void sogel_terminal_restore(void) {
 
   printf(SOGEL_ANSI_COLOR_RESET);
   printf(SOGEL_ANSI_MOUSE_TRACK_OFF);
+  printf(SOGEL_ANSI_FOCUS_OFF);
   printf(SOGEL_ANSI_SGR_OFF);
   printf(SOGEL_ANSI_CURSOR_SHOW);
   printf(SOGEL_ANSI_ALT_OFF);
@@ -482,6 +518,7 @@ static void sogel_terminal_enable_raw(void) {
     printf(SOGEL_ANSI_ALT_ON);
     printf(SOGEL_ANSI_MOUSE_TRACK_ON);
     printf(SOGEL_ANSI_SGR_ON);
+    printf(SOGEL_ANSI_FOCUS_ON);
     fflush(stdout);
   }
 
@@ -577,6 +614,7 @@ static void sogel_parse_mouse_event(const char *seq) {
   sogel_mouse_x = e.mouse.x = (int16_t)(x - 1);
   sogel_mouse_y = e.mouse.y = (int16_t)(y - 1);
 
+  e.modifiers = (b >> 2) & 7;
   uint8_t button = b & 3;
 
   if (b & 64) {
@@ -613,10 +651,11 @@ static void sogel_parse_mouse_event(const char *seq) {
   sogel_push_event(&e);
 }
 
-static void sogel_press_key(uint16_t key) {
+static void sogel_press_key(uint16_t key, uint8_t modifiers) {
   sogel_keys_curr[key] = true;
+  sogel_key_mods[key]  = modifiers;
 
-  SogelEvent e = {.type = SOGEL_EVENT_KEY_DOWN, .key.key = key};
+  SogelEvent e = {.type = SOGEL_EVENT_KEY_DOWN, .modifiers = modifiers, .key.key = key};
   sogel_push_event(&e);
 }
 
@@ -626,25 +665,163 @@ static void sogel_parse_escape(const char *seq) {
     return;
   }
 
-  if (seq[3] != '\0') {
+  if (strcmp(seq, "\033[I") == 0 || strcmp(seq, "\033[O") == 0) {
+    bool gained = seq[2] == 'I';
+
+    if (!gained) {
+      sogel_mouse_released |= sogel_mouse_buttons;
+      sogel_mouse_buttons = 0;
+      memset(sogel_keys_curr, 0, sizeof(sogel_keys_curr));
+    }
+
+    SogelEvent e = {.type = gained ? SOGEL_EVENT_FOCUS_GAINED : SOGEL_EVENT_FOCUS_LOST};
+    sogel_push_event(&e);
     return;
   }
 
-  switch (seq[2]) {
-    case 'A': sogel_press_key(SOGEL_KEY_UP); break;
-    case 'B': sogel_press_key(SOGEL_KEY_DOWN); break;
-    case 'C': sogel_press_key(SOGEL_KEY_RIGHT); break;
-    case 'D': sogel_press_key(SOGEL_KEY_LEFT); break;
+  // xterm encodes modifiers as one plus the Shift, Alt and Ctrl bits.
+  unsigned number = 1;
+  unsigned mods   = 1;
+  char     final  = seq[2];
+
+  if (seq[3]) {
+    int used = 0;
+
+    if (
+      sscanf(seq + 2, "%3u;%2u%c%n", &number, &mods, &final, &used) != 3 &&
+      sscanf(seq + 2, "%3u%c%n", &number, &final, &used) != 2
+    ) {
+      return;
+    }
+
+    if (seq[2 + used] || mods < 1 || mods > 8) {
+      return;
+    }
   }
+
+  uint16_t key;
+
+  if (final == '~') {
+    static const uint16_t keys[] = {
+      [1]  = SOGEL_KEY_HOME,    [2]  = SOGEL_KEY_INSERT, [3]  = SOGEL_KEY_DELETE,
+      [4]  = SOGEL_KEY_END,     [5]  = SOGEL_KEY_PAGE_UP, [6]  = SOGEL_KEY_PAGE_DOWN,
+      [7]  = SOGEL_KEY_HOME,    [8]  = SOGEL_KEY_END,
+      [11] = SOGEL_KEY_F1,      [12] = SOGEL_KEY_F2,     [13] = SOGEL_KEY_F3,
+      [14] = SOGEL_KEY_F4,      [15] = SOGEL_KEY_F5,     [17] = SOGEL_KEY_F6,
+      [18] = SOGEL_KEY_F7,      [19] = SOGEL_KEY_F8,     [20] = SOGEL_KEY_F9,
+      [21] = SOGEL_KEY_F10,     [23] = SOGEL_KEY_F11,    [24] = SOGEL_KEY_F12,
+    };
+
+    if (number >= sizeof(keys) / sizeof(keys[0]) || !keys[number]) {
+      return;
+    }
+
+    key = keys[number];
+  } else {
+    if (number != 1) {
+      return;
+    }
+
+    switch (final) {
+      case 'A': key = SOGEL_KEY_UP; break;
+      case 'B': key = SOGEL_KEY_DOWN; break;
+      case 'C': key = SOGEL_KEY_RIGHT; break;
+      case 'D': key = SOGEL_KEY_LEFT; break;
+      case 'H': key = SOGEL_KEY_HOME; break;
+      case 'F': key = SOGEL_KEY_END; break;
+      case 'P': key = SOGEL_KEY_F1; break;
+      case 'Q': key = SOGEL_KEY_F2; break;
+      case 'R': key = SOGEL_KEY_F3; break;
+      case 'S': key = SOGEL_KEY_F4; break;
+      case 'Z': key = SOGEL_KEY_TAB; mods = 2; break;
+      default: return;
+    }
+  }
+
+  sogel_press_key(key, (uint8_t)(mods - 1));
+}
+
+static void sogel_emit_char(uint32_t codepoint, uint8_t modifiers) {
+  SogelEvent e = {.type = SOGEL_EVENT_CHAR, .modifiers = modifiers, .character.codepoint = codepoint};
+  sogel_push_event(&e);
+}
+
+static void sogel_input_char(uint8_t ch, uint8_t modifiers) {
+  if (sogel_utf8_left) {
+    sogel_codepoint = (sogel_codepoint << 6) | (ch & 0x3F);
+
+    if (--sogel_utf8_left == 0) {
+      if (
+        sogel_codepoint < sogel_utf8_min || sogel_codepoint > 0x10FFFF ||
+        (sogel_codepoint >= 0xD800 && sogel_codepoint <= 0xDFFF)
+      ) {
+        sogel_codepoint = 0xFFFD;
+      }
+
+      sogel_emit_char(sogel_codepoint, sogel_utf8_mods);
+    }
+
+    return;
+  }
+
+  if (ch >= 0x80) {
+    if (ch < 0xC2 || ch > 0xF4) {
+      sogel_emit_char(0xFFFD, modifiers);
+      return;
+    }
+
+    sogel_utf8_mods = modifiers;
+
+    if (ch < 0xE0) {
+      sogel_utf8_left = 1;
+      sogel_utf8_min  = 0x80;
+      sogel_codepoint = ch & 0x1F;
+    } else if (ch < 0xF0) {
+      sogel_utf8_left = 2;
+      sogel_utf8_min  = 0x800;
+      sogel_codepoint = ch & 0x0F;
+    } else {
+      sogel_utf8_left = 3;
+      sogel_utf8_min  = 0x10000;
+      sogel_codepoint = ch & 0x07;
+    }
+
+    return;
+  }
+
+  uint16_t key = ch;
+
+  if (ch >= 'a' && ch <= 'z') {
+    key = ch - 'a' + 'A';
+  } else if (ch == 127) {
+    key = SOGEL_KEY_BACKSPACE;
+  } else if (ch >= 1 && ch <= 26 && ch != '\b' && ch != '\t' && ch != '\n' && ch != '\r') {
+    key = 'A' + ch - 1;
+    modifiers |= SOGEL_MOD_CTRL;
+  }
+
+  sogel_press_key(key, modifiers);
+  sogel_emit_char(ch, modifiers);
 }
 
 static void sogel_process_input_buffer(const uint8_t *buf, size_t n) {
   for (size_t i = 0; i < n; i++) {
     uint8_t ch = buf[i];
 
+    if (sogel_utf8_left && (ch & 0xC0) != 0x80) {
+      sogel_emit_char(0xFFFD, sogel_utf8_mods);
+      sogel_utf8_left = 0;
+    }
+
     if (sogel_escape_len == 1 && ch != '[' && ch != 'O') {
-      sogel_press_key(SOGEL_KEY_ESC);
       sogel_escape_len = 0;
+
+      if (ch != SOGEL_ANSI_ESC) {
+        sogel_input_char(ch, SOGEL_MOD_ALT);
+        continue;
+      }
+
+      sogel_press_key(SOGEL_KEY_ESC, 0);
     }
 
     if (ch == SOGEL_ANSI_ESC) {
@@ -672,17 +849,14 @@ static void sogel_process_input_buffer(const uint8_t *buf, size_t n) {
       continue;
     }
 
-    sogel_press_key(ch);
-
-    SogelEvent e = {.type = SOGEL_EVENT_CHAR, .character.codepoint = ch};
-    sogel_push_event(&e);
+    sogel_input_char(ch, 0);
   }
 }
 
 static void sogel_generate_key_up_events(void) {
   for (uint16_t k = 0; k < SOGEL_MAX_KEY; k++) {
     if (!sogel_keys_curr[k] && sogel_keys_prev[k]) {
-      SogelEvent e = {.type = SOGEL_EVENT_KEY_UP, .key.key = k};
+      SogelEvent e = {.type = SOGEL_EVENT_KEY_UP, .modifiers = sogel_key_mods[k], .key.key = k};
       sogel_push_event(&e);
     }
   }
@@ -735,6 +909,7 @@ SOGEL_DEF void sogel_deinit(void) {
   sogel_event_head    = 0;
   sogel_event_tail    = 0;
   sogel_escape_len    = 0;
+  sogel_utf8_left     = 0;
 
   memset(sogel_keys_curr, 0, sizeof(sogel_keys_curr));
   memset(sogel_keys_prev, 0, sizeof(sogel_keys_prev));
@@ -1035,7 +1210,7 @@ SOGEL_DEF void sogel_poll_events(void) {
 
   if (sogel_escape_len && sogel_get_time_ms() - sogel_escape_ms >= SOGEL_ESCAPE_TIMEOUT_MS) {
     if (sogel_escape_len == 1) {
-      sogel_press_key(SOGEL_KEY_ESC);
+      sogel_press_key(SOGEL_KEY_ESC, 0);
     }
 
     sogel_escape_len = 0;
