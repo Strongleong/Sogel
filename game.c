@@ -144,7 +144,7 @@ void draw_scrolling_text(Object *obj, uint64_t delta_ms) {
 
   if (this->offset + copy_len > text_len) {
     copy_len = text_len - this->offset;
-    sogel_draw_text(this->coords.x + copy_len, this->coords.y, this->text, this->width - copy_len);
+    sogel_draw_text(this->coords.x + (int32_t)copy_len, this->coords.y, this->text, this->width - copy_len);
   }
 
   sogel_draw_text(this->coords.x, this->coords.y, this->text + this->offset, copy_len);
@@ -241,8 +241,8 @@ void update_ball(Object *obj, uint64_t delta_ms) {
     this->speed_y = -this->speed_y;
   }
 
-  this->coords.x = (uint16_t)this->x_sub;
-  this->coords.y = (uint16_t)this->y_sub;
+  this->coords.x = (int32_t)this->x_sub;
+  this->coords.y = (int32_t)this->y_sub;
 
   if (sogel_is_key_pressed(SOGEL_KEY_SPACE)) {
     this->use_delta = !this->use_delta;

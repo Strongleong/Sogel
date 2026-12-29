@@ -265,8 +265,8 @@ struct Object {
 };
 
 typedef struct TermCoords {
-  uint16_t x;
-  uint16_t y;
+  int32_t x;
+  int32_t y;
 } TermCoords;
 
 typedef struct SogelTimer {
@@ -344,9 +344,9 @@ SOGEL_DEF void       sogel_set_color(SogelColor fg, SogelColor bg);
 // Drawing buffer
 SOGEL_DEF void       sogel_clear_term(void);
 SOGEL_DEF SogelCell *sogel_at(uint16_t x, uint16_t y);
-SOGEL_DEF void       sogel_draw_char(uint16_t x, uint16_t y, char ch);
-SOGEL_DEF void       sogel_draw_text(uint16_t x, uint16_t y, const char *text, size_t len);
-SOGEL_DEF void       sogel_draw_textf(uint16_t x, uint16_t y, const char *fmt, ...);
+SOGEL_DEF void       sogel_draw_char(int32_t x, int32_t y, char ch);
+SOGEL_DEF void       sogel_draw_text(int32_t x, int32_t y, const char *text, size_t len);
+SOGEL_DEF void       sogel_draw_textf(int32_t x, int32_t y, const char *fmt, ...);
 // Object management
 SOGEL_DEF void       sogel_add_object(Object *obj);
 // Game loop
@@ -1018,26 +1018,27 @@ SOGEL_DEF SogelCell *sogel_at(uint16_t x, uint16_t y) {
   return &sogel_buffer[(size_t)y * sogel_width + x];
 }
 
-SOGEL_DEF void sogel_draw_char(uint16_t x, uint16_t y, char ch) {
-  if (x < sogel_width && y < sogel_height) {
+SOGEL_DEF void sogel_draw_char(int32_t x, int32_t y, char ch) {
+  if (x >= 0 && y >= 0 && x < sogel_width && y < sogel_height) {
     *sogel_at(x, y) = (SogelCell){ch, sogel_fg, sogel_bg};
   }
 }
 
-SOGEL_DEF void sogel_draw_text(uint16_t x, uint16_t y, const char *text, size_t len) {
-  if (x >= sogel_width || y >= sogel_height) {
+SOGEL_DEF void sogel_draw_text(int32_t x, int32_t y, const char *text, size_t len) {
+  if (x >= sogel_width || y < 0 || y >= sogel_height) {
     return;
   }
 
-  SogelCell *row = sogel_at(x, y);
-  size_t     max = sogel_width - x;
+  SogelCell *row = sogel_at(0, y);
 
-  for (size_t i = 0; i < len && i < max && text[i] != '\0'; i++) {
-    row[i] = (SogelCell){text[i], sogel_fg, sogel_bg};
+  for (size_t i = 0; i < len && x < sogel_width && text[i] != '\0'; i++, x++) {
+    if (x >= 0) {
+      row[x] = (SogelCell){text[i], sogel_fg, sogel_bg};
+    }
   }
 }
 
-SOGEL_DEF void sogel_draw_textf(uint16_t x, uint16_t y, const char *fmt, ...) {
+SOGEL_DEF void sogel_draw_textf(int32_t x, int32_t y, const char *fmt, ...) {
   char    buf[SOGEL_MAX_WIDTH + 1];
   va_list args;
 
