@@ -340,6 +340,7 @@ SOGEL_DEF uint16_t   sogel_get_height(void);
 SOGEL_DEF void       sogel_hide_cursor(void);
 SOGEL_DEF void       sogel_show_cursor(void);
 SOGEL_DEF void       sogel_clear(void);
+SOGEL_DEF void       sogel_set_clear_color(SogelColor color);
 SOGEL_DEF void       sogel_set_color(SogelColor fg, SogelColor bg);
 // Drawing buffer
 SOGEL_DEF void       sogel_clear_term(void);
@@ -405,6 +406,7 @@ static uint64_t sogel_frame_delay_us = 16667;
 static SogelCell *sogel_buffer = NULL;
 static SogelColor sogel_fg;
 static SogelColor sogel_bg;
+static SogelColor sogel_clear_color;
 
 static Object *sogel_objects[SOGEL_MAX_OBJECTS];
 static size_t  sogel_objects_count = 0;
@@ -909,6 +911,7 @@ SOGEL_DEF void sogel_deinit(void) {
   free(sogel_buffer);
   sogel_buffer = NULL;
   sogel_set_color(SOGEL_DEFAULT, SOGEL_DEFAULT);
+  sogel_set_clear_color(SOGEL_DEFAULT);
 
   sogel_objects_count = 0;
   sogel_event_head    = 0;
@@ -1000,6 +1003,10 @@ SOGEL_DEF void sogel_clear_term(void) {
 #endif
 }
 
+SOGEL_DEF void sogel_set_clear_color(SogelColor color) {
+  sogel_clear_color = color;
+}
+
 SOGEL_DEF void sogel_set_color(SogelColor fg, SogelColor bg) {
   sogel_fg = fg;
   sogel_bg = bg;
@@ -1007,7 +1014,7 @@ SOGEL_DEF void sogel_set_color(SogelColor fg, SogelColor bg) {
 
 SOGEL_DEF void sogel_clear(void) {
   for (size_t i = 0; i < (size_t)sogel_width * sogel_height; i++) {
-    sogel_buffer[i] = (SogelCell){' ', sogel_fg, sogel_bg};
+    sogel_buffer[i] = (SogelCell){' ', SOGEL_DEFAULT, sogel_clear_color};
   }
 
   SOGEL_LOG_TRACE("Buffer cleared (%ux%u)", sogel_width, sogel_height);
