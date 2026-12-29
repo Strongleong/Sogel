@@ -47,6 +47,10 @@
 #define SOGEL_INPUT_BUFFER_SIZE 32
 #endif
 
+#ifndef SOGEL_ESCAPE_TIMEOUT_MS
+#define SOGEL_ESCAPE_TIMEOUT_MS 30
+#endif
+
 #ifndef SOGEL_RESIZE_DEBOUNCE_MS
 #define SOGEL_RESIZE_DEBOUNCE_MS 50
 #endif
@@ -388,6 +392,10 @@ static uint8_t sogel_mouse_pressed  = 0;
 static uint8_t sogel_mouse_released = 0;
 static int8_t  sogel_mouse_scroll   = 0;
 
+static char     sogel_escape[32];
+static size_t   sogel_escape_len = 0;
+static uint64_t sogel_escape_ms  = 0;
+
 static SogelEvent sogel_events[SOGEL_MAX_EVENTS];
 static uint16_t   sogel_event_head = 0;
 static uint16_t   sogel_event_tail = 0;
@@ -548,31 +556,22 @@ static bool sogel_update_terminal_size(void) {
 #endif
 }
 
-static bool sogel_parse_mouse_event(const uint8_t *buf, int32_t len, int32_t *consumed) {
-  const int32_t min_mouse_len = 6;
-
-  if (len < min_mouse_len) {
-    return false;
-  }
-
-  if (buf[0] != SOGEL_ANSI_ESC || buf[1] != SOGEL_ANSI_CSI || buf[2] != SOGEL_ANSI_MOUSE_PREFIX) {
-    return false;
-  }
-
+static void sogel_parse_mouse_event(const char *seq) {
   int  b, x, y;
   char type;
-  int  parsed_bytes = 0;
 
-  int parsed = sscanf((const char *)buf, "\033[<%3d;%5d;%5d%c%n", &b, &x, &y, &type, &parsed_bytes);
-
-  if (parsed != 4) {
-    return false;
+  if (sscanf(seq, "\033[<%3d;%5d;%5d%c", &b, &x, &y, &type) != 4) {
+    return;
   }
 
   SogelEvent e = {0};
 
-  if ((type != 'M' && type != 'm') || b < 0 || b >= 128 || x < 1 || y < 1 || x > 32768 || y > 32768) {
-    return false;
+  if (
+    (type != 'M' && type != 'm') ||
+    b < 0 || b >= 128 ||
+    x < 1 || y < 1 || x > 32768 || y > 32768
+  ) {
+    return;
   }
 
   sogel_mouse_x = e.mouse.x = (int16_t)(x - 1);
@@ -582,10 +581,8 @@ static bool sogel_parse_mouse_event(const uint8_t *buf, int32_t len, int32_t *co
 
   if (b & 64) {
     // Wheel reports have no matching release.
-    *consumed = parsed_bytes;
-
     if (button > 1 || type == 'm') {
-      return true;
+      return;
     }
 
     e.type         = SOGEL_EVENT_MOUSE_SCROLL;
@@ -614,72 +611,71 @@ static bool sogel_parse_mouse_event(const uint8_t *buf, int32_t len, int32_t *co
   }
 
   sogel_push_event(&e);
-  *consumed = parsed_bytes;
-
-  return true;
 }
 
-static bool sogel_parse_arrow_key(const uint8_t *buf, int32_t len, int32_t *consumed) {
-  const int32_t arrow_len = 3;
-
-  if (len < arrow_len) {
-    return false;
-  }
-
-  if (buf[0] != SOGEL_ANSI_ESC || buf[1] != SOGEL_ANSI_CSI) {
-    return false;
-  }
-
-  uint16_t key = 0;
-
-  switch (buf[2]) {
-    case 'A': key = SOGEL_KEY_UP; break;
-    case 'B': key = SOGEL_KEY_DOWN; break;
-    case 'C': key = SOGEL_KEY_RIGHT; break;
-    case 'D': key = SOGEL_KEY_LEFT; break;
-    default:  return false;
-  }
-
+static void sogel_press_key(uint16_t key) {
   sogel_keys_curr[key] = true;
 
   SogelEvent e = {.type = SOGEL_EVENT_KEY_DOWN, .key.key = key};
   sogel_push_event(&e);
-  *consumed = arrow_len;
-
-  return true;
 }
 
-static void sogel_process_input_buffer(const uint8_t *buf, int32_t n) {
-  for (int32_t i = 0; i < n; i++) {
-    if (
-      buf[i] == SOGEL_ANSI_ESC &&
-      i + 1 < n &&
-      buf[i + 1] == SOGEL_ANSI_CSI
-    ) {
-      int32_t consumed = 0;
+static void sogel_parse_escape(const char *seq) {
+  if (seq[1] == '[' && seq[2] == '<') {
+    sogel_parse_mouse_event(seq);
+    return;
+  }
 
-      if (
-        sogel_parse_mouse_event(&buf[i], n - i, &consumed) ||
-        sogel_parse_arrow_key(&buf[i], n - i, &consumed)
-      ) {
-        i += consumed - 1;
-        continue;
-      }
+  if (seq[3] != '\0') {
+    return;
+  }
 
-      i++;
+  switch (seq[2]) {
+    case 'A': sogel_press_key(SOGEL_KEY_UP); break;
+    case 'B': sogel_press_key(SOGEL_KEY_DOWN); break;
+    case 'C': sogel_press_key(SOGEL_KEY_RIGHT); break;
+    case 'D': sogel_press_key(SOGEL_KEY_LEFT); break;
+  }
+}
+
+static void sogel_process_input_buffer(const uint8_t *buf, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    uint8_t ch = buf[i];
+
+    if (sogel_escape_len == 1 && ch != '[' && ch != 'O') {
+      sogel_press_key(SOGEL_KEY_ESC);
+      sogel_escape_len = 0;
+    }
+
+    if (ch == SOGEL_ANSI_ESC) {
+      sogel_escape[0]  = ch;
+      sogel_escape_len = 1;
+      sogel_escape_ms  = sogel_get_time_ms();
       continue;
     }
 
-    uint16_t ch = buf[i];
-    if (ch < SOGEL_MAX_KEY) {
-      sogel_keys_curr[ch] = true;
+    if (sogel_escape_len > 0) {
+      if (sogel_escape_len < sizeof(sogel_escape) - 1) {
+        sogel_escape[sogel_escape_len++] = ch;
+      }
 
-      SogelEvent e_down = {.type = SOGEL_EVENT_KEY_DOWN, .key.key = ch};
-      sogel_push_event(&e_down);
+      // CSI and SS3 end with a byte in the range 0x40..0x7e.
+      if (sogel_escape_len > 2 && ch >= 0x40 && ch <= 0x7e) {
+        if (sogel_escape_len < sizeof(sogel_escape) - 1) {
+          sogel_escape[sogel_escape_len] = '\0';
+          sogel_parse_escape(sogel_escape);
+        }
 
-      SogelEvent e_char = {.type = SOGEL_EVENT_CHAR, .character.codepoint = ch};
-      sogel_push_event(&e_char);
+        sogel_escape_len = 0;
+      }
+
+      continue;
     }
+
+    sogel_press_key(ch);
+
+    SogelEvent e = {.type = SOGEL_EVENT_CHAR, .character.codepoint = ch};
+    sogel_push_event(&e);
   }
 }
 
@@ -738,6 +734,7 @@ SOGEL_DEF void sogel_deinit(void) {
   sogel_objects_count = 0;
   sogel_event_head    = 0;
   sogel_event_tail    = 0;
+  sogel_escape_len    = 0;
 
   memset(sogel_keys_curr, 0, sizeof(sogel_keys_curr));
   memset(sogel_keys_prev, 0, sizeof(sogel_keys_prev));
@@ -1015,16 +1012,33 @@ SOGEL_DEF void sogel_poll_events(void) {
 #ifdef SOGEL_PLATFORM_UNIX
   SOGEL_ASSERT(sogel_termios_saved, "Input not set up – call sogel_init() first");
 
-  uint8_t buf[SOGEL_INPUT_BUFFER_SIZE + 1];
-  int32_t n = read(STDIN_FILENO, buf, sizeof(buf) - 1);
+  uint8_t buf[SOGEL_INPUT_BUFFER_SIZE];
 
-  // no data = not an error
-  if (n == -1 && errno != EAGAIN) {
-    SOGEL_LOG_ERROR("read from stdin failed: %s", strerror(errno));
-  } else if (n > 0) {
-    buf[n] = '\0';
-    sogel_process_input_buffer(buf, n);
-    SOGEL_LOG_TRACE("Processed %d input bytes", n);
+  for (;;) {
+    ssize_t n = read(STDIN_FILENO, buf, sizeof(buf));
+
+    if (n > 0) {
+      sogel_process_input_buffer(buf, (size_t)n);
+      continue;
+    }
+
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+
+    if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
+      SOGEL_LOG_ERROR("read from stdin failed: %s", strerror(errno));
+    }
+
+    break;
+  }
+
+  if (sogel_escape_len && sogel_get_time_ms() - sogel_escape_ms >= SOGEL_ESCAPE_TIMEOUT_MS) {
+    if (sogel_escape_len == 1) {
+      sogel_press_key(SOGEL_KEY_ESC);
+    }
+
+    sogel_escape_len = 0;
   }
 
   sogel_generate_key_up_events();
