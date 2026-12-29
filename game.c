@@ -22,7 +22,8 @@ void setup_logcie(void) {
     return;
   }
 
-  logcie_remove_all_sinks();
+  logcie_get_default_sink()->filter = logcie_filter_level_min(LOGCIE_LEVEL_FATAL);
+
   static Logcie_Sink sink = {
     .formatter = {logcie_token_formatter, "[$M:$L] $m"},
     .writer    = {logcie_file_writer, logcie_file_flush, NULL},

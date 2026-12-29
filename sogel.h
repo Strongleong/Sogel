@@ -169,10 +169,10 @@
 #ifdef LOGCIE_VA_LOGS
 #define SOGEL_LOG(level, msg, ...) LOGCIE_LOG_MOD_VA("SOGEL", level, msg, __VA_ARGS__)
 #else
-#define SOGEL_LOG(level, ...)      LOGCIE_LOG_MOD("SOGEL", level, __VA_ARGS__)
+#define SOGEL_LOG(level, ...) LOGCIE_LOG_MOD("SOGEL", level, __VA_ARGS__)
 #endif
 #else
-#define SOGEL_LOG(level, ...) (void*)0
+#define SOGEL_LOG(level, ...) (void *)0
 #endif
 #endif
 
@@ -185,12 +185,14 @@
 #define SOGEL_LOG_FATAL(...)   SOGEL_LOG(FATAL, __VA_ARGS__)
 
 #ifndef SOGEL_ASSERT
-#define SOGEL_ASSERT(cond, msg)                     \
-  do {                                              \
-    if (!(cond)) {                                  \
-      SOGEL_LOG_FATAL("Assertion failed: %s", msg); \
-      assert((cond) && (msg));                      \
-    }                                               \
+#define SOGEL_ASSERT(cond, msg, ...)                             \
+  do {                                                           \
+    if (!(cond)) {                                               \
+      SOGEL_LOG_FATAL("Assertion failed: " #msg, ##__VA_ARGS__); \
+      sogel_show_cursor();                                       \
+      sogel_deinit();                                            \
+      abort();                                                   \
+    }                                                            \
   } while (0)
 #endif
 
