@@ -18,7 +18,6 @@
 #if defined(__linux__) || defined(__unix__) || defined(__APPLE__)
 #define SOGEL_PLATFORM_UNIX
 #include <sys/time.h>
-#include <sys/uio.h>
 #include <unistd.h>
 #elif defined(_WIN32)
 #error "Windows is not supported for now"
@@ -67,6 +66,7 @@
 #define SOGEL_ANSI_MOUSE_TRACK_OFF "\033[?1003l"
 #define SOGEL_ANSI_SGR_ON          "\033[?1006h"
 #define SOGEL_ANSI_SGR_OFF         "\033[?1006l"
+#define SOGEL_ANSI_COLOR_RESET     "\033[39;49m"
 #define SOGEL_ANSI_ESC             27
 #define SOGEL_ANSI_CSI             '['
 #define SOGEL_ANSI_MOUSE_PREFIX    '<'
@@ -203,12 +203,6 @@ typedef struct Object Object;
 typedef void(ObjectUpdateFn)(Object *obj, uint64_t delta_ms);
 typedef void(ObjectDrawFn)(Object *obj, uint64_t delta_ms);
 
-typedef struct SogelCell {
-  char    ch;
-  uint8_t fg;
-  uint8_t bg;
-} SogelCell;
-
 // ARGB
 typedef union SogelColor {
   uint32_t value;
@@ -219,6 +213,22 @@ typedef union SogelColor {
     uint8_t a;
   };
 } SogelColor;
+
+#define SOGEL_DEFAULT ((SogelColor){.value = 0x00000000})
+#define SOGEL_BLACK   ((SogelColor){.value = 0xFF000000})
+#define SOGEL_WHITE   ((SogelColor){.value = 0xFFFFFFFF})
+#define SOGEL_RED     ((SogelColor){.value = 0xFFFF0000})
+#define SOGEL_GREEN   ((SogelColor){.value = 0xFF00FF00})
+#define SOGEL_BLUE    ((SogelColor){.value = 0xFF0000FF})
+#define SOGEL_YELLOW  ((SogelColor){.value = 0xFFFFFF00})
+#define SOGEL_CYAN    ((SogelColor){.value = 0xFF00FFFF})
+#define SOGEL_MAGENTA ((SogelColor){.value = 0xFFFF00FF})
+
+typedef struct SogelCell {
+  char       ch;
+  SogelColor fg;
+  SogelColor bg;
+} SogelCell;
 
 struct Object {
   ObjectUpdateFn *update;
@@ -296,7 +306,7 @@ SOGEL_DEF uint16_t   sogel_get_height(void);
 SOGEL_DEF void       sogel_hide_cursor(void);
 SOGEL_DEF void       sogel_show_cursor(void);
 SOGEL_DEF void       sogel_clear(void);
-SOGEL_DEF void       sogel_set_color();
+SOGEL_DEF void       sogel_set_color(SogelColor fg, SogelColor bg);
 // Drawing buffer
 SOGEL_DEF void       sogel_clear_term(void);
 SOGEL_DEF SogelCell *sogel_at(uint16_t x, uint16_t y);
@@ -325,7 +335,7 @@ SOGEL_DEF bool       sogel_is_mouse_down(uint8_t button);
 SOGEL_DEF bool       sogel_is_mouse_down_any(uint8_t mask);
 SOGEL_DEF bool       sogel_is_mouse_down_all(uint8_t mask);
 // Colors
-// NOTE: ARGB format (0xAARRGGBB). If just (0xRRGGBB) will be passed alpha wile be 0
+// Accept 0xRRGGBB or 0xAARRGGBB. RGB defaults to opaque. SOGEL_DEFAULT uses the terminal color.
 SOGEL_DEF SogelColor sogel_color(uint32_t color);
 
 #ifdef SOGEL_IMPLEMENTATION
@@ -353,8 +363,9 @@ static uint16_t sogel_height         = 24;
 static uint32_t sogel_fps            = 60;
 static uint64_t sogel_frame_delay_us = 16667;
 
-static SogelCell *sogel_buffer      = NULL;
-static size_t     sogel_buffer_size = 0;
+static SogelCell *sogel_buffer = NULL;
+static SogelColor sogel_fg;
+static SogelColor sogel_bg;
 
 static Object *sogel_objects[SOGEL_MAX_OBJECTS];
 static size_t  sogel_objects_count = 0;
@@ -417,6 +428,7 @@ static void sogel_terminal_restore(void) {
   tcsetattr(STDIN_FILENO, TCSANOW, &sogel_orig_termios);
   sogel_termios_saved = false;
 
+  printf(SOGEL_ANSI_COLOR_RESET);
   printf(SOGEL_ANSI_MOUSE_TRACK_OFF);
   printf(SOGEL_ANSI_SGR_OFF);
   printf(SOGEL_ANSI_CURSOR_SHOW);
@@ -494,14 +506,12 @@ static bool sogel_push_event(const SogelEvent *event) {
 }
 
 static void sogel_resize_buffer(uint16_t width, uint16_t height) {
-  // Reserve one byte per cell after the framebuffer for terminal output.
   size_t     new_size   = (size_t)width * height;
-  SogelCell *new_buffer = realloc(sogel_buffer, new_size * (sizeof(*new_buffer) + 1));
+  SogelCell *new_buffer = realloc(sogel_buffer, new_size * sizeof(*new_buffer));
 
   SOGEL_ASSERT(new_buffer != NULL, "Failed to allocate framebuffer");
 
-  sogel_buffer      = new_buffer;
-  sogel_buffer_size = new_size;
+  sogel_buffer = new_buffer;
 }
 
 static bool sogel_update_terminal_size(void) {
@@ -695,8 +705,8 @@ SOGEL_DEF void sogel_deinit(void) {
 #endif
 
   free(sogel_buffer);
-  sogel_buffer      = NULL;
-  sogel_buffer_size = 0;
+  sogel_buffer = NULL;
+  sogel_set_color(SOGEL_DEFAULT, SOGEL_DEFAULT);
 
   sogel_objects_count = 0;
   sogel_event_head    = 0;
@@ -782,11 +792,14 @@ SOGEL_DEF void sogel_clear_term(void) {
 #endif
 }
 
+SOGEL_DEF void sogel_set_color(SogelColor fg, SogelColor bg) {
+  sogel_fg = fg;
+  sogel_bg = bg;
+}
+
 SOGEL_DEF void sogel_clear(void) {
   for (size_t i = 0; i < (size_t)sogel_width * sogel_height; i++) {
-    sogel_buffer[i].ch = ' ';
-    sogel_buffer[i].fg = 0;
-    sogel_buffer[i].bg = 0;
+    sogel_buffer[i] = (SogelCell){' ', sogel_fg, sogel_bg};
   }
 
   SOGEL_LOG_TRACE("Buffer cleared (%ux%u)", sogel_width, sogel_height);
@@ -799,7 +812,7 @@ SOGEL_DEF SogelCell *sogel_at(uint16_t x, uint16_t y) {
 
 SOGEL_DEF void sogel_draw_char(uint16_t x, uint16_t y, char ch) {
   if (x < sogel_width && y < sogel_height) {
-    sogel_at(x, y)->ch = ch;
+    *sogel_at(x, y) = (SogelCell){ch, sogel_fg, sogel_bg};
   }
 }
 
@@ -812,7 +825,7 @@ SOGEL_DEF void sogel_draw_text(uint16_t x, uint16_t y, const char *text, size_t 
   size_t     max = sogel_width - x;
 
   for (size_t i = 0; i < len && i < max && text[i] != '\0'; i++) {
-    row[i].ch = text[i];
+    row[i] = (SogelCell){text[i], sogel_fg, sogel_bg};
   }
 }
 
@@ -890,48 +903,48 @@ SOGEL_DEF void sogel_sleep_us(uint64_t microseconds) {
 #endif
 }
 
+static void sogel_terminal_emit_rgb(int channel, SogelColor color) {
+  if (color.value == SOGEL_DEFAULT.value) {
+    fputs(channel == 38 ? "\033[39m" : "\033[49m", stdout);
+    return;
+  }
+
+  printf("\033[%d;2;%u;%u;%um", channel, (unsigned)color.r, (unsigned)color.g, (unsigned)color.b);
+}
+
 SOGEL_DEF void sogel_render(void) {
 #if SOGEL_BACKEND == SOGEL_BACKEND_TERMINAL
   SOGEL_LOG_DEBUG("Rendering frame (%ux%u)", sogel_width, sogel_height);
 
-  const uint16_t h = sogel_height;
-  const uint16_t w = sogel_width;
+  SogelColor fg = SOGEL_DEFAULT;
+  SogelColor bg = SOGEL_DEFAULT;
 
-  /* iovec layout: ANSI_HOME | row0 | '\n' | row1 | '\n' | ... | row_{h-1} (no '\n') */
-  char        *chars = (char *)(sogel_buffer + sogel_buffer_size);
-  struct iovec iov[1 + 2 * SOGEL_MAX_HEIGHT];
-  size_t       idx = 0;
+  fputs(SOGEL_ANSI_HOME, stdout);
 
-  for (size_t i = 0; i < sogel_buffer_size; i++) {
-    chars[i] = sogel_buffer[i].ch;
-  }
+  for (uint16_t y = 0; y < sogel_height; y++) {
+    const SogelCell *row = sogel_at(0, y);
 
-  iov[idx].iov_base = (void *)SOGEL_ANSI_HOME;
-  iov[idx].iov_len  = 3;
-  idx++;
-
-  for (uint16_t y = 0; y < h; y++) {
-    iov[idx].iov_base = chars + (size_t)y * w;
-    iov[idx].iov_len  = w;
-    idx++;
-
-    if (y + 1 < h) {
-      iov[idx].iov_base = (void *)"\n";
-      iov[idx].iov_len  = 1;
-      idx++;
-    }
-
-    if (y + 1 == h || idx >= 2 * SOGEL_MAX_HEIGHT) {
-      ssize_t total = writev(STDOUT_FILENO, iov, idx);
-
-      if (total == -1) {
-        SOGEL_LOG_ERROR("writev failed: %s", strerror(errno));
-        break;
+    for (uint16_t x = 0; x < sogel_width; x++) {
+      if (row[x].fg.value != fg.value) {
+        fg = row[x].fg;
+        sogel_terminal_emit_rgb(38, fg);
       }
 
-      SOGEL_LOG_TRACE("Rendered %zd bytes", total);
-      idx = 0;
+      if (row[x].bg.value != bg.value) {
+        bg = row[x].bg;
+        sogel_terminal_emit_rgb(48, bg);
+      }
+
+      fputc(row[x].ch, stdout);
     }
+
+    if (y + 1 < sogel_height) {
+      fputc('\n', stdout);
+    }
+  }
+
+  if (fg.value != SOGEL_DEFAULT.value || bg.value != SOGEL_DEFAULT.value) {
+    fputs(SOGEL_ANSI_COLOR_RESET, stdout);
   }
 
   fflush(stdout);
@@ -1049,7 +1062,11 @@ SOGEL_DEF bool sogel_is_mouse_down_all(uint8_t mask) {
 }
 
 SOGEL_DEF SogelColor sogel_color(uint32_t color) {
-  return (SogelColor)color;
+  if (color <= 0xFFFFFF) {
+    color |= 0xFF000000;
+  }
+
+  return (SogelColor){.value = color};
 }
 
 #endif  // SOGEL_IMPLEMENTATION
