@@ -421,7 +421,7 @@ int main(void) {
   signal(SIGINT, intHandler);
 
   setup_logcie();
-  sogel_init(60, 40, 60);
+  sogel_init(60);
 
   sogel_add_object(&help_text);
   sogel_add_object(&mouse_brush.header);

@@ -283,7 +283,7 @@ typedef struct SogelEvent {
 } SogelEvent;
 
 // Lifecycle
-SOGEL_DEF void       sogel_init(uint16_t width, uint16_t height, uint32_t fps);
+SOGEL_DEF void       sogel_init(uint32_t fps);
 SOGEL_DEF void       sogel_deinit(void);
 // Configuration
 SOGEL_DEF void       sogel_set_fps(uint32_t fps);
@@ -487,12 +487,12 @@ static void sogel_resize_buffer(uint16_t width, uint16_t height) {
   sogel_clear();
 }
 
-static void sogel_update_terminal_size(void) {
+static bool sogel_update_terminal_size(void) {
 #ifdef SOGEL_PLATFORM_UNIX
   struct winsize ws;
 
   if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == -1) {
-    return;
+    return false;
   }
 
   sogel_set_size(ws.ws_col, ws.ws_row);
@@ -505,6 +505,8 @@ static void sogel_update_terminal_size(void) {
   e.resize.height = ws.ws_row;
 
   sogel_push_event(&e);
+
+  return true;
 #endif
 }
 
@@ -635,23 +637,25 @@ static void sogel_generate_key_up_events(void) {
   }
 }
 
-SOGEL_DEF void sogel_init(uint16_t width, uint16_t height, uint32_t fps) {
+SOGEL_DEF void sogel_init(uint32_t fps) {
   sogel_set_fps(fps);
-  sogel_set_size(width, height);
+  /* sogel_set_size(width, height); */
   SOGEL_LOG_INFO("Sogel initialising (backend %d)", SOGEL_BACKEND);
 
 #if SOGEL_BACKEND == SOGEL_BACKEND_TERMINAL
   sogel_clear_term();
   sogel_hide_cursor();
-#endif
 
 #ifdef SOGEL_PLATFORM_UNIX
   sogel_terminal_enable_raw();
   signal(SIGWINCH, sogel_sigwinch_handler);
-  sogel_update_terminal_size();
+  if (!sogel_update_terminal_size()) {
+    sogel_set_size(sogel_width, sogel_height);
+  }
 #else
 #error "sogel_init: platform input init not implemented"
-#endif
+#endif  // SOGEL_PLATFORM_UNIX
+#endif  // SOGEL_BACKEND_TERMINAL
 
   sogel_last_tick = sogel_get_time_ms();
   SOGEL_LOG_DEBUG("Init complete (clock initialised)");
